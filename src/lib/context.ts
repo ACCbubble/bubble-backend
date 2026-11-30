@@ -644,14 +644,14 @@ export function buildMessageAnalysisPrompt(input: MessageAnalysisInput) {
       'Classify only the current message. Earlier conversations can clarify meaning but may not supply evidence for the current sender.',
       'Return {"attributes":[{"key":string,"signal":"positive"|"negative","confidence":number,"quote":string}],'
       + '"emojis":[{"emojiId":number,"confidence":number,"quote":string}],"viewerRelevance":{"key":number},'
-      + '"decisionQuote":string|null,"collapseQuote":string|null}.',
+      + '"decisionQuote":string|null,"collapseQuote":string|null,"poll":null|{"quote":string,"options":[string]}}.',
       'Use only supplied keys and IDs. Quotes must be verbatim excerpts from the current message, at most 100 characters.',
       'Attributes are lasting facts directly stated by the sender, not inferences from a single event plan.',
       'Emojis are temporary states for this conversation. Example: “I can’t make it” is not_coming, “I’ll be there” is coming, “I need a ride” is needs_ride, “Where should we go?” is has_question. Put confidence in the range 0 to 1; omit uncertain guesses. Return numeric emoji IDs, not the names.',
       'decisionQuote is direct evidence about an unresolved or revised event decision, not speculation.',
       'collapseQuote must be the whole current message and only for a standalone trivial acknowledgment with no planning relevance. Otherwise null.',
       'For viewerRelevance, include at most eight positive attribute keys likely to make this specific message useful to a viewer.',
-      'Never propose or post actions/polls and never output content from retrieved conversations as a current-message quote.',
+      'For one clear group decision explicitly posed in the current message, optionally propose a poll with the verbatim question and 2–6 verbatim choices from that same quote. No personal/factual questions, ambiguous remarks, invented options, or other actions. Never quote retrieved context as if it were the current message.',
     ].join(' '),
   }, {
     role: 'user' as const,

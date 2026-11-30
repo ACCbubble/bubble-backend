@@ -4,7 +4,9 @@ import { createPollForEvent } from './pollWorkflows.js';
 
 export function questionPoll(content: string) {
   // Only turn group decisions into votes, not factual questions or a request directed at one person.
-  const question = content.trim().match(/(?:^|[.!]\s+)([^.!?\n]{4,200}\?)\s*$/u)?.[1].trim();
+  const text = content.trim();
+  const implicit = /^(?:should|shall|could) (?:we|you all|everyone|y'all)\b[^.!?\n]{3,165}$/i.test(text) ? text + '?' : text;
+  const question = implicit.match(/(?:^|[.!]\s+)([^.!?\n]{4,200}\?)\s*$/u)?.[1].trim();
   if (!question) return null;
   const open = /^(?:(?:hey|so|ok(?:ay)?)[, ]+)?(?:where|when|what(?: time| day| date| place)?|which(?: day| date| time| place| one| restaurant| activity)?)\s+(?:should|shall|could|can|do|are|would)\s+(?:we|you all|everyone|y'all)\b/i.test(question);
   const yesNo = /^(?:should|shall|can|could|do)\s+(?:we|you all|everyone|y'all)\b/i.test(question);
@@ -20,6 +22,23 @@ export function questionPoll(content: string) {
     options: (validChoices ? choices! : yesNo ? ['Yes', 'No'] : []).map(optionText => ({ optionText })),
     allowsSuggestions: true,
   };
+}
+
+export function groundedModelPoll(content: string, proposed: unknown) {
+  if (!proposed || typeof proposed !== 'object') return null;
+  const { quote, options } = proposed as Record<string, unknown>;
+  if (typeof quote !== 'string' || quote.length < 12 || quote.length > 180 || !content.includes(quote)
+      || !/\b(?:which|what|when|where|should|shall|prefer|vote|choose|pick|preference|works best)\b/i.test(quote)
+      || /^(?:where is|when is|why|how|can you|did you|do you know|[>@])/i.test(quote)) return null;
+  const local = questionPoll(quote);
+  if (local) return local;
+  if (!Array.isArray(options) || options.length < 2 || options.length > 6
+      || options.some(option => typeof option !== 'string' || option !== option.trim() ||
+        option.length < 2 || option.length > 65 || !quote.includes(option))) return null;
+  const distinct = new Set(options.map(option => option.toLowerCase()));
+  if (distinct.size !== options.length) return null;
+  return { question: quote.trim().replace(/[.!]?$/,'').replace(/\?*$/,'?'),
+    options: options.map(optionText => ({optionText})), allowsSuggestions: true };
 }
 
 export const pollKey = (s: string) => s.toLowerCase().replace(/[?!.]+$/u, '').trim().replace(/\s+/g, ' ');

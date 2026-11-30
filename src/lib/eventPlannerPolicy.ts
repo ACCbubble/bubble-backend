@@ -43,3 +43,15 @@ export function reopensAttendance(key: string, prior: { status: string; value: s
   return (key === 'time' || key === 'activity') && Boolean(prior) &&
     (prior?.status !== next.status || prior?.value !== next.value);
 }
+
+export function parseNewChecklistItem(value: unknown, evidence: Evidence[], known: Set<string>) {
+  if (!value || typeof value !== 'object' || !('newItem' in value) || !value.newItem || typeof value.newItem !== 'object') return null;
+  const { key, label, messageId, quote, dependsOn } = value.newItem as Record<string, unknown>;
+  if (typeof key !== 'string' || !/^[a-z][a-z0-9-]{2,44}$/.test(key) || known.has(key)
+    || typeof label !== 'string' || label.length > 90 || label.trim().length < 5
+    || typeof messageId !== 'number' || !Number.isSafeInteger(messageId)
+    || typeof quote !== 'string' || quote.trim().length < 8 || quote.length > 250
+    || !evidence.some(row => row.id === messageId && row.content.includes(quote))
+    || !Array.isArray(dependsOn) || dependsOn.length > 3 || !dependsOn.every(d => typeof d === 'string' && known.has(d))) return null;
+  return {key,label:label.trim(),messageId,dependsOn:[...new Set(dependsOn as string[])]};
+}
