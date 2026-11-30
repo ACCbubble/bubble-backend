@@ -1,16 +1,15 @@
 
-import { FastifyInstance } from "fastify";
+import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
+import { Prisma } from "@prisma/client";
+import { getDemoGroupId, getOptionalViewer, isGroupMember } from "../lib/chatAccess.js";
+import { enqueueMessageAnalysis } from "../lib/messageAnalysisQueue.js";
 import { prisma } from "../lib/prisma.js";
-import { PollDraft, processMessageContext } from "../lib/context.js";
 import { contextBus } from "../lib/contextBroadcast.js";
 import { formatPollState } from "../lib/polls.js";
-import { createPollForEvent } from "../lib/pollWorkflows.js";
 import {
   ConversationError,
   createMessageWithConversation,
 } from "../lib/conversations.js";
-
-const AUTO_POLL_PREFIX = "[AUTO_POLL:";
 
 function parsePollMessageId(content: string): number | null {
   const match = content.match(/^\[AUTO_POLL:(\d+)\]/);
@@ -30,23 +29,6 @@ async function getEventById(eventId: number): Promise<{ id: number; groupId: num
   return prisma.event.findUnique({
     where: { id: eventId },
     select: { id: true, groupId: true },
-  });
-}
-
-async function createAutoPollAndChainMessage(input: {
-  eventId: number;
-  senderId: number;
-  draft: PollDraft;
-  isAutoPoll: boolean;
-}) {
-  return createPollForEvent({
-    eventId: input.eventId,
-    userId: input.senderId,
-    question: input.draft.question,
-    allowsMultiple: input.draft.allowsMultiple,
-    allowsSuggestions: true,
-    options: input.draft.options.map((optionText) => ({ optionText })),
-    isAutoPoll: input.isAutoPoll,
   });
 }
 
@@ -74,7 +56,7 @@ async function buildPollMessageMap(input: {
 
 async function fetchFeedMessagesByEvent(eventId: number) {
   return prisma.message.findMany({
-    where: { eventId },
+    where: { eventId, recipientId: null },
     orderBy: { createdAt: "desc" },
     include: {
       sender: { select: { id: true, name: true } },
@@ -89,7 +71,7 @@ async function fetchFeedMessagesByEvent(eventId: number) {
 
 async function fetchFeedMessagesByGroup(groupId: number) {
   return prisma.message.findMany({
-    where: { event: { groupId } },
+    where: { event: { groupId }, recipientId: null },
     orderBy: { createdAt: "desc" },
     include: {
       sender: { select: { id: true, name: true } },
@@ -176,33 +158,52 @@ function scoreFeedMessages(messages: Awaited<ReturnType<typeof enrichFeedMessage
   return scored;
 }
 
-async function fetchTimelineMessagesByEvent(eventId: number) {
-  return prisma.message.findMany({
-    where: { eventId },
-    orderBy: { createdAt: "asc" },
+async function fetchTimeline(scope: { eventId: number } | { event: { groupId: number } }, viewer?: number) {
+  const publicQuery = prisma.message.findMany({
+    where: { ...scope, recipientId: null },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     include: { sender: { select: { id: true, name: true } } },
+  });
+  if (viewer === undefined) return publicQuery;
+  const [publicMessages, privateMessages] = await Promise.all([publicQuery, prisma.privateMessage.findMany({
+    where: { ...scope, OR: [{ recipientId: viewer }, { senderId: viewer }] },
+    include: { sender: { select: { id: true, name: true } } },
+  })]);
+  return [...publicMessages, ...privateMessages]
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id - b.id);
+}
+
+async function applyPresentation<T extends { id: number; eventId: number; recipientId: number | null }>(
+  messages: T[], viewer?: number,
+): Promise<Array<T & { hidden?: boolean; hiddenSummary?: string | null }>> {
+  if (viewer === undefined || messages.length === 0) return messages;
+  const eventIds = [...new Set(messages.map(message => message.eventId))];
+  const prefs = await prisma.$queryRaw<{message_id:number;hidden:boolean;hidden_summary:string|null}[]>(
+    Prisma.sql`SELECT p.message_id, p.hidden, p.hidden_summary
+    FROM message_presentation p
+    JOIN messages m ON m.id=p.message_id AND m.event_id=p.event_id
+    WHERE p.viewer_id=${viewer} AND p.event_id IN (${Prisma.join(eventIds)})
+      AND m.recipient_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM messages r WHERE r.reply_to_id=m.id AND r.recipient_id IS NULL)`,
+  );
+  const byId = new Map(prefs.map(row => [row.message_id, row]));
+  return messages.map(message => {
+    const pref = byId.get(message.id);
+    return pref ? { ...message, hidden: pref.hidden, hiddenSummary: pref.hidden_summary } : message;
   });
 }
 
-async function fetchTimelineMessagesByGroup(groupId: number) {
-  return prisma.message.findMany({
-    where: { event: { groupId } },
-    orderBy: { createdAt: "asc" },
-    include: { sender: { select: { id: true, name: true } } },
-  });
-}
-
-type TimelineMessage = Awaited<ReturnType<typeof fetchTimelineMessagesByEvent>>[number];
+type TimelineMessage = Awaited<ReturnType<typeof fetchTimeline>>[number];
 
 async function attachPolls(messages: TimelineMessage[], viewerUserId?: number) {
   const pollIds = messages
-    .map((message) => parsePollMessageId(message.content))
+    .map((message) => message.recipientId === null ? parsePollMessageId(message.content) : null)
     .filter((id): id is number => Number.isInteger(id));
 
   const pollById = await buildPollMessageMap({ pollIds, viewerUserId });
 
   return messages.map((message) => {
-    const pollId = parsePollMessageId(message.content);
+    const pollId = message.recipientId === null ? parsePollMessageId(message.content) : null;
     const poll = pollId ? pollById.get(pollId) : null;
     if (!poll) return message;
 
@@ -215,111 +216,68 @@ async function attachPolls(messages: TimelineMessage[], viewerUserId?: number) {
 }
 
 export async function messageRoutes(app: FastifyInstance) {
-  app.post("/messages", async (request, reply) => {
-    const { eventId, groupId, senderId, content, replyToId } = request.body as {
-      eventId?: number;
-      groupId?: number;
-      senderId: number;
-      content: string;
-      replyToId?: number;
-    };
+  const positiveId = (value: unknown): value is number =>
+    typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 2147483647;
 
-    const resolvedEventId =
-      typeof eventId === "number" && Number.isInteger(eventId) && eventId > 0 ? eventId : null;
-    const resolvedGroupId =
-      typeof groupId === "number" && Number.isInteger(groupId) && groupId > 0 ? groupId : null;
-    const hasEventId = resolvedEventId !== null;
-    const hasGroupId = resolvedGroupId !== null;
-
-    if (!hasEventId && !hasGroupId) {
-      return reply.status(400).send({ error: "eventId or groupId is required" });
+  const sendMessage = (isPrivate: boolean) => async (request: FastifyRequest, reply: FastifyReply) => {
+    const body = request.body as Record<string, unknown> | null;
+    if (!body || typeof body !== "object") return reply.status(400).send({ error: "Invalid message" });
+    const { eventId, groupId, senderId, content, replyToId, recipientId } = body;
+    const viewer = request.user.userId;
+    if (senderId !== undefined && senderId !== viewer) {
+      return reply.status(403).send({ error: "Sender does not match the signed-in user" });
     }
-
-    // Reject invalid reply IDs before querying the database.
-    if (
-      replyToId !== undefined &&
-      (!Number.isInteger(replyToId) || replyToId <= 0)
-    ) {
-      return reply.status(400).send({
-        error: "replyToId must be a positive integer",
-      });
+    if ((!positiveId(eventId) && !positiveId(groupId))
+      || (eventId !== undefined && !positiveId(eventId))
+      || (groupId !== undefined && !positiveId(groupId))
+      || (replyToId !== undefined && !positiveId(replyToId))
+      || typeof content !== "string" || !content.trim() || content.length > 4000) {
+      return reply.status(400).send({ error: "Enter a message of up to 4,000 characters in a valid chat" });
     }
-
-    // Keep ordinary sends backward-compatible. Replies are a new authenticated write.
-    if (replyToId !== undefined) {
-      await app.authenticate(request, reply);
-      if (reply.sent) return;
-      if (request.user.userId !== senderId) {
-        return reply.status(403).send({ error: "Sender does not match the signed-in user" });
-      }
+    if (isPrivate ? !positiveId(recipientId) || recipientId === viewer : recipientId !== undefined) {
+      return reply.status(400).send({ error: isPrivate ? "Choose another group member" : "Use the private message endpoint" });
     }
-
+    if (!isPrivate && parsePollMessageId(content.trim()) !== null) {
+      return reply.status(400).send({ error: "Use the poll form to post a poll" });
+    }
     try {
-      const event = hasEventId
-        ? await getEventById(resolvedEventId as number)
-        : await getPrimaryEvent(resolvedGroupId as number);
-
-      if (!event) {
-        return reply.status(404).send({
-          error: "No event found for the provided scope",
-        });
+      const event = positiveId(eventId) ? await getEventById(eventId) : await getPrimaryEvent(groupId as number);
+      if (!event) return reply.status(404).send({ error: "Chat not found" });
+      if ((positiveId(groupId) && groupId !== event.groupId)
+        || !await isGroupMember(event.groupId, viewer)) {
+        return reply.status(403).send({ error: "You are not a member of this chat" });
       }
-
-      if (replyToId !== undefined) {
-        const membership = await prisma.groupMember.findUnique({
-          where: { userId_groupId: { userId: request.user.userId, groupId: event.groupId } },
-          select: { userId: true },
-        });
-        if (!membership || (hasGroupId && resolvedGroupId !== event.groupId)) {
-          return reply.status(403).send({ error: "You are not a member of this chat" });
-        }
+      if (isPrivate && !await isGroupMember(event.groupId, recipientId as number)) {
+        return reply.status(400).send({ error: "Private recipient is not available in this chat" });
       }
-
-      // Assign a conversation and save the message in one transaction.
       const message = await createMessageWithConversation({
         eventId: event.id,
-        senderId,
-        content,
-        replyToId,
+        senderId: viewer,
+        content: content.trim(),
+        replyToId: replyToId as number | undefined,
+        recipientId: isPrivate ? recipientId as number : undefined,
+        afterCreate: isPrivate ? undefined : async (tx, id) => { await enqueueMessageAnalysis(id, tx); },
       });
-
-      await prisma.groupMember.upsert({
-        where: { userId_groupId: { userId: senderId, groupId: event.groupId } },
-        update: {},
-        create: { userId: senderId, groupId: event.groupId, role: "member" },
-      });
-
-      contextBus.emit("message_created", { eventId: event.id, message });
-
-      processMessageContext(message.id, message.senderId, event.id, message.content)
-        .then(async (pollDraft) => {
-          if (!pollDraft) return;
-          await createAutoPollAndChainMessage({
-            eventId: event.id,
-            senderId: message.senderId,
-            draft: pollDraft,
-            isAutoPoll: true,
-          });
-        })
-        .catch(() => {});
-
+      // Private messages are delivered only by the authenticated timeline, never a public broadcast.
+      if (!isPrivate) contextBus.emit("message_created", { eventId: event.id, message });
       return message;
     } catch (error) {
-      if (error instanceof ConversationError) {
-        return reply.status(400).send({ error: error.message });
-      }
-
+      if (error instanceof ConversationError) return reply.status(400).send({ error: error.message });
       request.log.error(error, "Message creation failed");
-      return reply.status(400).send({ error: "Message creation failed" });
+      return reply.status(500).send({ error: "Message could not be sent" });
     }
-  });
+  };
+
+  app.post("/messages", { preHandler: [app.authenticate] }, sendMessage(false));
+  app.post("/messages/private", { preHandler: [app.authenticate] }, sendMessage(true));
 
   app.get("/events/:id/feed", { preHandler: [app.authenticate] }, async (request, reply) => {
     const eventId = Number((request.params as { id: string }).id);
     const { userId } = request.query as { userId?: string };
-    if (!userId) return reply.status(400).send({ error: "userId required" });
-
-    const uid = Number(userId);
+    const uid = request.user.userId;
+    if (userId != null && Number(userId) !== uid) return reply.status(403).send({ error: "Wrong viewer" });
+    const scope = await getEventById(eventId);
+    if (!scope || !await isGroupMember(scope.groupId, uid)) return reply.status(403).send({ error: "Not a member" });
     const viewer = await prisma.user.findUnique({ where: { id: uid }, select: { name: true } });
     const viewerName = viewer?.name?.toLowerCase() ?? "";
 
@@ -335,9 +293,9 @@ export async function messageRoutes(app: FastifyInstance) {
   app.get("/groups/:id/feed", { preHandler: [app.authenticate] }, async (request, reply) => {
     const groupId = Number((request.params as { id: string }).id);
     const { userId } = request.query as { userId?: string };
-    if (!userId) return reply.status(400).send({ error: "userId required" });
-
-    const uid = Number(userId);
+    const uid = request.user.userId;
+    if (userId != null && Number(userId) !== uid) return reply.status(403).send({ error: "Wrong viewer" });
+    if (!await isGroupMember(groupId, uid)) return reply.status(403).send({ error: "Not a member" });
     const viewer = await prisma.user.findUnique({ where: { id: uid }, select: { name: true } });
     const viewerName = viewer?.name?.toLowerCase() ?? "";
 
@@ -350,29 +308,26 @@ export async function messageRoutes(app: FastifyInstance) {
     return scoreFeedMessages(enriched, attrMap, viewerName);
   });
 
-  app.get("/events/:id/messages", async (request, reply) => {
-    const eventId = Number((request.params as { id: string }).id);
-    const { viewerUserId } = request.query as { viewerUserId?: string };
-    const parsedViewerUserId = viewerUserId ? Number(viewerUserId) : undefined;
-
+  const readTimeline = (byEvent: boolean) => async (request: FastifyRequest, reply: FastifyReply) => {
+    const id = Number((request.params as { id: string }).id);
+    if (!positiveId(id)) return reply.status(400).send({ error: "Invalid chat" });
     try {
-      const messages = await fetchTimelineMessagesByEvent(eventId);
-      return attachPolls(messages, parsedViewerUserId);
-    } catch {
-      reply.status(400).send({ error: "Fetching messages failed" });
+      const event = byEvent ? await getEventById(id) : null;
+      if (byEvent && !event) return reply.status(404).send({ error: "Chat not found" });
+      const groupId = event?.groupId ?? id;
+      const candidate = await getOptionalViewer(request);
+      const viewer = candidate !== undefined && await isGroupMember(groupId, candidate) ? candidate : undefined;
+      if (viewer === undefined && (await getDemoGroupId()) !== groupId) {
+        return reply.status(candidate === undefined ? 401 : 403).send({ error: "Not a member" });
+      }
+      reply.header("Cache-Control", "private, no-store");
+      const messages = await fetchTimeline(byEvent ? { eventId: id } : { event: { groupId } }, viewer);
+      return applyPresentation(await attachPolls(messages, viewer), viewer);
+    } catch (error) {
+      request.log.error(error, "Fetching messages failed");
+      return reply.status(500).send({ error: "Fetching messages failed" });
     }
-  });
-
-  app.get("/groups/:id/messages", async (request, reply) => {
-    const groupId = Number((request.params as { id: string }).id);
-    const { viewerUserId } = request.query as { viewerUserId?: string };
-    const parsedViewerUserId = viewerUserId ? Number(viewerUserId) : undefined;
-
-    try {
-      const messages = await fetchTimelineMessagesByGroup(groupId);
-      return attachPolls(messages, parsedViewerUserId);
-    } catch {
-      reply.status(400).send({ error: "Fetching messages failed" });
-    }
-  });
+  };
+  app.get("/events/:id/messages", readTimeline(true));
+  app.get("/groups/:id/messages", readTimeline(false));
 }

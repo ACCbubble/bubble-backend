@@ -1,3 +1,4 @@
+import { demoOwnerPhone, getDemoGroupId } from "../lib/chatAccess.js";
 import { createMessageWithConversation } from "../lib/conversations.js";
 import { FastifyInstance } from "fastify";
 import bcrypt from "bcrypt";
@@ -26,7 +27,8 @@ const COOKIE_OPTS = {
 export async function demoRoutes(app: FastifyInstance) {
   // GET /demo — public endpoint returning the Demo event info for the demo screen
   app.get("/demo", async (_request, reply) => {
-    const group = await prisma.group.findFirst({ where: { name: "Demo" } });
+    const demoId = await getDemoGroupId();
+    const group = demoId ? await prisma.group.findUnique({ where: { id: demoId } }) : null;
     if (!group) return reply.status(404).send({ error: "Demo not set up yet. Run: npx tsx prisma/demo-seed.ts" });
 
     const event = await prisma.event.findFirst({
@@ -50,7 +52,8 @@ export async function demoRoutes(app: FastifyInstance) {
       return reply.status(400).send({ error: "name, phone, and password are required" });
     }
 
-    const demoGroup = await prisma.group.findFirst({ where: { name: "Demo" } });
+    const demoId = await getDemoGroupId();
+    const demoGroup = demoId ? await prisma.group.findUnique({ where: { id: demoId } }) : null;
     if (!demoGroup) {
       return reply.status(404).send({ error: "Demo not set up yet. Run: npx tsx prisma/demo-seed.ts" });
     }
@@ -115,7 +118,7 @@ export async function demoRoutes(app: FastifyInstance) {
     }
 
     // Delete existing demo group + all related data
-    const colin = await prisma.user.findUnique({ where: { phone: "6199802813" } });
+    const colin = await prisma.user.findUnique({ where: { phone: demoOwnerPhone } });
     if (colin) {
       const group = await prisma.group.findFirst({ where: { name: "Demo", creatorId: colin.id } });
       if (group) {
@@ -143,9 +146,9 @@ export async function demoRoutes(app: FastifyInstance) {
     // Re-seed
     const passwordHash = await bcrypt.hash("1234", 12);
     const colinUser = await prisma.user.upsert({
-      where: { phone: "6199802813" },
+      where: { phone: demoOwnerPhone },
       update: { name: "Colin", passwordHash },
-      create: { name: "Colin", phone: "6199802813", passwordHash },
+      create: { name: "Colin", phone: demoOwnerPhone, passwordHash },
     });
     await prisma.userAttribute.createMany({
       data: ATTRIBUTE_DEFS.map((a) => ({ userId: colinUser.id, key: a.key, score: a.defaultScore })),

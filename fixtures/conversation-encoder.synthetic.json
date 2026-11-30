@@ -1,0 +1,725 @@
+{
+  "source": "Synthetic event planning chats. Test includes keyword repetition and two harder overlap/paraphrase cases. Pipeline smoke only, not model-readiness evidence.",
+  "annotation": "Choose same gold label when messages advance the same planning thread, even if another topic intervenes. Distinct logistics decisions get distinct labels. Mark explicit replies with their earlier message ID; preserve their original topic. Keep a complete event in exactly one partition. Never export private messages for annotation.",
+  "train": [
+    {
+      "id": 1101,
+      "eventId": 11,
+      "createdAt": "2026-01-01T10:00:00Z",
+      "speaker": "Ana",
+      "text": "Parking garage opens at midnight?",
+      "gold": "parking"
+    },
+    {
+      "id": 1102,
+      "eventId": 11,
+      "createdAt": "2026-01-01T10:01:00Z",
+      "speaker": "Ben",
+      "text": "Menu for dinner has six courses.",
+      "gold": "food"
+    },
+    {
+      "id": 1103,
+      "eventId": 11,
+      "createdAt": "2026-01-01T10:02:00Z",
+      "speaker": "Ana",
+      "text": "Parking can be validated at the garage kiosk.",
+      "gold": "parking"
+    },
+    {
+      "id": 1104,
+      "eventId": 11,
+      "createdAt": "2026-01-01T10:03:00Z",
+      "speaker": "Ben",
+      "text": "Menu must have gluten-free food.",
+      "gold": "food"
+    },
+    {
+      "id": 1105,
+      "eventId": 11,
+      "createdAt": "2026-01-01T10:06:00Z",
+      "speaker": "Cam",
+      "text": "Yes, garage K is the closest.",
+      "gold": "parking",
+      "replyToId": 1101
+    },
+    {
+      "id": 1106,
+      "eventId": 11,
+      "createdAt": "2026-01-01T10:32:00Z",
+      "speaker": "Dia",
+      "text": "Food order closes after lunch.",
+      "gold": "food"
+    },
+    {
+      "id": 1107,
+      "eventId": 11,
+      "createdAt": "2026-01-01T10:33:00Z",
+      "speaker": "Ben",
+      "text": "Menu has dessert too.",
+      "gold": "food"
+    },
+    {
+      "id": 1108,
+      "eventId": 11,
+      "createdAt": "2026-01-01T10:35:00Z",
+      "speaker": "Cam",
+      "text": "Attendance count is twelve.",
+      "gold": "headcount"
+    },
+    {
+      "id": 1201,
+      "eventId": 12,
+      "createdAt": "2026-01-01T10:00:00Z",
+      "speaker": "Eva",
+      "text": "Who needs a ride from the station?",
+      "gold": "ride"
+    },
+    {
+      "id": 1202,
+      "eventId": 12,
+      "createdAt": "2026-01-01T10:01:00Z",
+      "speaker": "Fox",
+      "text": "Room reservation at the library.",
+      "gold": "room"
+    },
+    {
+      "id": 1203,
+      "eventId": 12,
+      "createdAt": "2026-01-01T10:02:00Z",
+      "speaker": "Gia",
+      "text": "My car has two seats for the ride.",
+      "gold": "ride"
+    },
+    {
+      "id": 1204,
+      "eventId": 12,
+      "createdAt": "2026-01-01T10:04:00Z",
+      "speaker": "Fox",
+      "text": "Library room only seats eight people.",
+      "gold": "room"
+    },
+    {
+      "id": 1205,
+      "eventId": 12,
+      "createdAt": "2026-01-01T10:19:00Z",
+      "speaker": "Eva",
+      "text": "Thanks for the ride offer.",
+      "gold": "ride",
+      "replyToId": 1201
+    },
+    {
+      "id": 1206,
+      "eventId": 12,
+      "createdAt": "2026-01-01T10:24:00Z",
+      "speaker": "Gia",
+      "text": "Weather forecast is rainy.",
+      "gold": "weather"
+    },
+    {
+      "id": 1207,
+      "eventId": 12,
+      "createdAt": "2026-01-01T10:25:00Z",
+      "speaker": "Fox",
+      "text": "Rain means bring umbrellas.",
+      "gold": "weather"
+    },
+    {
+      "id": 1208,
+      "eventId": 12,
+      "createdAt": "2026-01-01T10:42:00Z",
+      "speaker": "Fox",
+      "text": "Library room changed to A120.",
+      "gold": "room"
+    },
+    {
+      "id": 1301,
+      "eventId": 13,
+      "createdAt": "2026-01-01T10:00:00Z",
+      "speaker": "Hal",
+      "text": "Is timing still 4pm?",
+      "gold": "time"
+    },
+    {
+      "id": 1302,
+      "eventId": 13,
+      "createdAt": "2026-01-01T10:01:00Z",
+      "speaker": "Ivy",
+      "text": "Supplies list requires tape and markers.",
+      "gold": "supplies"
+    },
+    {
+      "id": 1303,
+      "eventId": 13,
+      "createdAt": "2026-01-01T10:02:00Z",
+      "speaker": "Hal",
+      "text": "Timing confirmation for 4pm.",
+      "gold": "time"
+    },
+    {
+      "id": 1304,
+      "eventId": 13,
+      "createdAt": "2026-01-01T10:03:00Z",
+      "speaker": "Ivy",
+      "text": "Tape and markers in supplies box.",
+      "gold": "supplies"
+    },
+    {
+      "id": 1305,
+      "eventId": 13,
+      "createdAt": "2026-01-01T10:11:00Z",
+      "speaker": "Jay",
+      "text": "Confirmed timing.",
+      "gold": "time",
+      "replyToId": 1301
+    },
+    {
+      "id": 1306,
+      "eventId": 13,
+      "createdAt": "2026-01-01T10:14:00Z",
+      "speaker": "Jay",
+      "text": "Ticket cost is sixteen dollars.",
+      "gold": "cost"
+    },
+    {
+      "id": 1307,
+      "eventId": 13,
+      "createdAt": "2026-01-01T10:15:00Z",
+      "speaker": "Hal",
+      "text": "Cash cost split evenly.",
+      "gold": "cost"
+    },
+    {
+      "id": 1308,
+      "eventId": 13,
+      "createdAt": "2026-01-01T10:47:00Z",
+      "speaker": "Ivy",
+      "text": "Supplies box has scissors too.",
+      "gold": "supplies"
+    },
+    {
+      "id": 1401,
+      "eventId": 14,
+      "createdAt": "2026-01-01T10:00:00Z",
+      "speaker": "Kim",
+      "text": "Dinner menu includes sandwiches.",
+      "gold": "food"
+    },
+    {
+      "id": 1402,
+      "eventId": 14,
+      "createdAt": "2026-01-01T10:01:00Z",
+      "speaker": "Luz",
+      "text": "Room opens at the west entrance.",
+      "gold": "room"
+    },
+    {
+      "id": 1403,
+      "eventId": 14,
+      "createdAt": "2026-01-01T10:02:00Z",
+      "speaker": "Kim",
+      "text": "Sandwiches on dinner menu might have nuts.",
+      "gold": "food"
+    },
+    {
+      "id": 1404,
+      "eventId": 14,
+      "createdAt": "2026-01-01T10:03:00Z",
+      "speaker": "Luz",
+      "text": "West entrance has step-free access to room.",
+      "gold": "room"
+    },
+    {
+      "id": 1405,
+      "eventId": 14,
+      "createdAt": "2026-01-01T10:10:00Z",
+      "speaker": "Uma",
+      "text": "I can check the menu.",
+      "gold": "food",
+      "replyToId": 1401
+    },
+    {
+      "id": 1406,
+      "eventId": 14,
+      "createdAt": "2026-01-01T10:15:00Z",
+      "speaker": "Uma",
+      "text": "Pickup ride from campus runs at six.",
+      "gold": "ride"
+    },
+    {
+      "id": 1407,
+      "eventId": 14,
+      "createdAt": "2026-01-01T10:33:00Z",
+      "speaker": "Kim",
+      "text": "Ride pickup point is church steps.",
+      "gold": "ride"
+    },
+    {
+      "id": 1408,
+      "eventId": 14,
+      "createdAt": "2026-01-01T10:42:00Z",
+      "speaker": "Luz",
+      "text": "West entrance cannot be unlocked after sunset.",
+      "gold": "room"
+    }
+  ],
+  "dev": [
+    {
+      "id": 2101,
+      "eventId": 21,
+      "createdAt": "2026-01-01T10:00:00Z",
+      "speaker": "Noa",
+      "text": "Dinner menu includes a salad.",
+      "gold": "food"
+    },
+    {
+      "id": 2102,
+      "eventId": 21,
+      "createdAt": "2026-01-01T10:02:00Z",
+      "speaker": "Oli",
+      "text": "Parking garage B has 20 spaces left.",
+      "gold": "parking"
+    },
+    {
+      "id": 2103,
+      "eventId": 21,
+      "createdAt": "2026-01-01T10:03:00Z",
+      "speaker": "Noa",
+      "text": "Which menu items are vegetarian?",
+      "gold": "food"
+    },
+    {
+      "id": 2104,
+      "eventId": 21,
+      "createdAt": "2026-01-01T10:04:00Z",
+      "speaker": "Oli",
+      "text": "Garage parking is $5 after noon.",
+      "gold": "parking"
+    },
+    {
+      "id": 2105,
+      "eventId": 21,
+      "createdAt": "2026-01-01T10:11:00Z",
+      "speaker": "Pam",
+      "text": "I will order a salad.",
+      "gold": "food",
+      "replyToId": 2101
+    },
+    {
+      "id": 2106,
+      "eventId": 21,
+      "createdAt": "2026-01-01T10:33:00Z",
+      "speaker": "Pam",
+      "text": "Ride pickup at the east station.",
+      "gold": "ride"
+    },
+    {
+      "id": 2107,
+      "eventId": 21,
+      "createdAt": "2026-01-01T10:34:00Z",
+      "speaker": "Oli",
+      "text": "Pickup ride has three open seats.",
+      "gold": "ride"
+    },
+    {
+      "id": 2108,
+      "eventId": 21,
+      "createdAt": "2026-01-01T10:43:00Z",
+      "speaker": "Oli",
+      "text": "Garage B payment machine requires coins.",
+      "gold": "parking"
+    },
+    {
+      "id": 2201,
+      "eventId": 22,
+      "createdAt": "2026-01-01T10:00:00Z",
+      "speaker": "Quin",
+      "text": "The library room opens at 8am.",
+      "gold": "room"
+    },
+    {
+      "id": 2202,
+      "eventId": 22,
+      "createdAt": "2026-01-01T10:01:00Z",
+      "speaker": "Ren",
+      "text": "How do we split ticket cost?",
+      "gold": "cost"
+    },
+    {
+      "id": 2203,
+      "eventId": 22,
+      "createdAt": "2026-01-01T10:04:00Z",
+      "speaker": "Quin",
+      "text": "Library room wants 30 minute booking.",
+      "gold": "room"
+    },
+    {
+      "id": 2204,
+      "eventId": 22,
+      "createdAt": "2026-01-01T10:05:00Z",
+      "speaker": "Ren",
+      "text": "Ticket cost includes the train.",
+      "gold": "cost"
+    },
+    {
+      "id": 2205,
+      "eventId": 22,
+      "createdAt": "2026-01-01T10:12:00Z",
+      "speaker": "Sol",
+      "text": "Please use the library north door.",
+      "gold": "room",
+      "replyToId": 2201
+    },
+    {
+      "id": 2206,
+      "eventId": 22,
+      "createdAt": "2026-01-01T10:33:00Z",
+      "speaker": "Sol",
+      "text": "Bring extra markers with the supplies.",
+      "gold": "supplies"
+    },
+    {
+      "id": 2207,
+      "eventId": 22,
+      "createdAt": "2026-01-01T10:34:00Z",
+      "speaker": "Ren",
+      "text": "Markers should be erasable.",
+      "gold": "supplies"
+    },
+    {
+      "id": 2208,
+      "eventId": 22,
+      "createdAt": "2026-01-01T10:44:00Z",
+      "speaker": "Ren",
+      "text": "Ticket cost invoice was emailed.",
+      "gold": "cost"
+    }
+  ],
+  "test": [
+    {
+      "id": 3101,
+      "eventId": 31,
+      "createdAt": "2026-01-01T10:00:00Z",
+      "speaker": "Tia",
+      "text": "Dinner menu has two options for allergies.",
+      "gold": "food"
+    },
+    {
+      "id": 3102,
+      "eventId": 31,
+      "createdAt": "2026-01-01T10:01:00Z",
+      "speaker": "Vic",
+      "text": "The west room at the library is reserved.",
+      "gold": "room"
+    },
+    {
+      "id": 3103,
+      "eventId": 31,
+      "createdAt": "2026-01-01T10:03:00Z",
+      "speaker": "Tia",
+      "text": "Please confirm allergies before the dinner order.",
+      "gold": "food"
+    },
+    {
+      "id": 3104,
+      "eventId": 31,
+      "createdAt": "2026-01-01T10:05:00Z",
+      "speaker": "Vic",
+      "text": "Library room requires us to use the rear entrance.",
+      "gold": "room"
+    },
+    {
+      "id": 3105,
+      "eventId": 31,
+      "createdAt": "2026-01-01T10:26:00Z",
+      "speaker": "Wes",
+      "text": "No allergy here, thanks.",
+      "gold": "food",
+      "replyToId": 3101
+    },
+    {
+      "id": 3106,
+      "eventId": 31,
+      "createdAt": "2026-01-01T10:27:00Z",
+      "speaker": "Tia",
+      "text": "New ride offer: pickup at the station.",
+      "gold": "ride"
+    },
+    {
+      "id": 3107,
+      "eventId": 31,
+      "createdAt": "2026-01-01T10:28:00Z",
+      "speaker": "Wes",
+      "text": "Please add me to that station ride.",
+      "gold": "ride"
+    },
+    {
+      "id": 3108,
+      "eventId": 31,
+      "createdAt": "2026-01-01T10:47:00Z",
+      "speaker": "Vic",
+      "text": "Library room will be unlocked at noon.",
+      "gold": "room"
+    },
+    {
+      "id": 3201,
+      "eventId": 32,
+      "createdAt": "2026-01-01T10:00:00Z",
+      "speaker": "Yan",
+      "text": "Garage parking near the field is closed.",
+      "gold": "parking"
+    },
+    {
+      "id": 3202,
+      "eventId": 32,
+      "createdAt": "2026-01-01T10:01:00Z",
+      "speaker": "Zoe",
+      "text": "Weather forecast says rain after seven.",
+      "gold": "weather"
+    },
+    {
+      "id": 3203,
+      "eventId": 32,
+      "createdAt": "2026-01-01T10:03:00Z",
+      "speaker": "Yan",
+      "text": "Parking garage across the street stays open.",
+      "gold": "parking"
+    },
+    {
+      "id": 3204,
+      "eventId": 32,
+      "createdAt": "2026-01-01T10:04:00Z",
+      "speaker": "Zoe",
+      "text": "I packed an umbrella for the rain forecast.",
+      "gold": "weather"
+    },
+    {
+      "id": 3205,
+      "eventId": 32,
+      "createdAt": "2026-01-01T10:30:00Z",
+      "speaker": "Ari",
+      "text": "I can park at the second garage.",
+      "gold": "parking",
+      "replyToId": 3201
+    },
+    {
+      "id": 3206,
+      "eventId": 32,
+      "createdAt": "2026-01-01T10:31:00Z",
+      "speaker": "Ari",
+      "text": "Ticket cost is twelve dollars for students.",
+      "gold": "cost"
+    },
+    {
+      "id": 3207,
+      "eventId": 32,
+      "createdAt": "2026-01-01T10:32:00Z",
+      "speaker": "Yan",
+      "text": "Does the ticket cost include snacks?",
+      "gold": "cost"
+    },
+    {
+      "id": 3208,
+      "eventId": 32,
+      "createdAt": "2026-01-01T10:48:00Z",
+      "speaker": "Zoe",
+      "text": "Rain forecast delayed until nine.",
+      "gold": "weather"
+    },
+    {
+      "id": 3301,
+      "eventId": 33,
+      "createdAt": "2026-01-01T10:00:00Z",
+      "speaker": "Bea",
+      "text": "Supplies crate should hold the markers.",
+      "gold": "supplies"
+    },
+    {
+      "id": 3302,
+      "eventId": 33,
+      "createdAt": "2026-01-01T10:01:00Z",
+      "speaker": "Cai",
+      "text": "Timing conflict at 6pm with the rehearsal.",
+      "gold": "time"
+    },
+    {
+      "id": 3303,
+      "eventId": 33,
+      "createdAt": "2026-01-01T10:04:00Z",
+      "speaker": "Bea",
+      "text": "Add tape and scissors to the supplies crate.",
+      "gold": "supplies"
+    },
+    {
+      "id": 3304,
+      "eventId": 33,
+      "createdAt": "2026-01-01T10:05:00Z",
+      "speaker": "Cai",
+      "text": "Move rehearsal timing to 8pm then?",
+      "gold": "time"
+    },
+    {
+      "id": 3305,
+      "eventId": 33,
+      "createdAt": "2026-01-01T10:27:00Z",
+      "speaker": "Dee",
+      "text": "Tape is in my bag already.",
+      "gold": "supplies",
+      "replyToId": 3301
+    },
+    {
+      "id": 3306,
+      "eventId": 33,
+      "createdAt": "2026-01-01T10:28:00Z",
+      "speaker": "Dee",
+      "text": "Attendance count changed to fourteen.",
+      "gold": "headcount"
+    },
+    {
+      "id": 3307,
+      "eventId": 33,
+      "createdAt": "2026-01-01T10:29:00Z",
+      "speaker": "Bea",
+      "text": "Count my neighbor in for attendance.",
+      "gold": "headcount"
+    },
+    {
+      "id": 3308,
+      "eventId": 33,
+      "createdAt": "2026-01-01T10:50:00Z",
+      "speaker": "Cai",
+      "text": "Rehearsal timing confirmed for 8pm.",
+      "gold": "time"
+    },
+    {
+      "id": 3401,
+      "eventId": 34,
+      "createdAt": "2026-01-01T10:00:00Z",
+      "speaker": "El",
+      "text": "Is the picnic safe with lightning in the forecast?",
+      "gold": "weather"
+    },
+    {
+      "id": 3402,
+      "eventId": 34,
+      "createdAt": "2026-01-01T10:01:00Z",
+      "speaker": "El",
+      "text": "If the organizer calls it off, will they refund us?",
+      "gold": "refund"
+    },
+    {
+      "id": 3403,
+      "eventId": 34,
+      "createdAt": "2026-01-01T10:02:00Z",
+      "speaker": "Fay",
+      "text": "Storms taper after three, so we could stay outside.",
+      "gold": "weather"
+    },
+    {
+      "id": 3404,
+      "eventId": 34,
+      "createdAt": "2026-01-01T10:03:00Z",
+      "speaker": "Gil",
+      "text": "They should return the full entry fee by Friday.",
+      "gold": "refund"
+    },
+    {
+      "id": 3405,
+      "eventId": 34,
+      "createdAt": "2026-01-01T10:04:00Z",
+      "speaker": "Fay",
+      "text": "I will monitor the radar.",
+      "gold": "weather",
+      "replyToId": 3401
+    },
+    {
+      "id": 3406,
+      "eventId": 34,
+      "createdAt": "2026-01-01T10:05:00Z",
+      "speaker": "El",
+      "text": "The potluck signup is missing a main course.",
+      "gold": "food"
+    },
+    {
+      "id": 3407,
+      "eventId": 34,
+      "createdAt": "2026-01-01T10:06:00Z",
+      "speaker": "Gil",
+      "text": "I can bring lasagna for six.",
+      "gold": "food"
+    },
+    {
+      "id": 3408,
+      "eventId": 34,
+      "createdAt": "2026-01-01T10:49:00Z",
+      "speaker": "Fay",
+      "text": "Credit hit my card this morning.",
+      "gold": "refund"
+    },
+    {
+      "id": 3501,
+      "eventId": 35,
+      "createdAt": "2026-01-01T10:00:00Z",
+      "speaker": "Hao",
+      "text": "Meet at the east gate for a lift to the theater.",
+      "gold": "ride"
+    },
+    {
+      "id": 3502,
+      "eventId": 35,
+      "createdAt": "2026-01-01T10:01:00Z",
+      "speaker": "Ira",
+      "text": "The east gate at the theater is closed for repairs.",
+      "gold": "access"
+    },
+    {
+      "id": 3503,
+      "eventId": 35,
+      "createdAt": "2026-01-01T10:04:00Z",
+      "speaker": "Hao",
+      "text": "We could use the train instead.",
+      "gold": "ride"
+    },
+    {
+      "id": 3504,
+      "eventId": 35,
+      "createdAt": "2026-01-01T10:06:00Z",
+      "speaker": "Ira",
+      "text": "Use the west door for the accessible entrance.",
+      "gold": "access"
+    },
+    {
+      "id": 3505,
+      "eventId": 35,
+      "createdAt": "2026-01-01T10:08:00Z",
+      "speaker": "Hao",
+      "text": "Is there a ramp by the door?",
+      "gold": "access",
+      "replyToId": 3502
+    },
+    {
+      "id": 3506,
+      "eventId": 35,
+      "createdAt": "2026-01-01T10:09:00Z",
+      "speaker": "Jae",
+      "text": "If we miss the start can we still come in?",
+      "gold": "arrival"
+    },
+    {
+      "id": 3507,
+      "eventId": 35,
+      "createdAt": "2026-01-01T10:12:00Z",
+      "speaker": "Ira",
+      "text": "They seat late guests at intermission.",
+      "gold": "arrival"
+    },
+    {
+      "id": 3508,
+      "eventId": 35,
+      "createdAt": "2026-01-01T10:46:00Z",
+      "speaker": "Jae",
+      "text": "I can drive if we get stuck.",
+      "gold": "ride"
+    }
+  ]
+}

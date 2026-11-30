@@ -1,8 +1,10 @@
+import { initializeEventPlanner } from "../lib/eventPlanner.js";
 import { createMessageWithConversation } from "../lib/conversations.js";
 import { FastifyInstance } from "fastify";
 import { prisma } from "../lib/prisma.js";
-import { analyzeEventSetup, processMessageContext } from "../lib/context.js";
-import { createPollForEvent } from "../lib/pollWorkflows.js";
+import { analyzeEventSetup } from "../lib/context.js";
+import { enqueueMessageAnalysis } from "../lib/messageAnalysisQueue.js";
+import { getDemoGroupId, getOptionalViewer, isGroupMember } from "../lib/chatAccess.js";
 import { contextBus } from "../lib/contextBroadcast.js";
 
 export async function eventRoutes(app: FastifyInstance) {
@@ -79,13 +81,15 @@ export async function eventRoutes(app: FastifyInstance) {
           },
         });
 
+        await initializeEventPlanner(event.id);
+
         // Create the initial message and mark the creator as "coming"
         if (msgTrimmed) {
           const message = await createMessageWithConversation({
             eventId: event.id, senderId: creatorId, content: msgTrimmed,
+            afterCreate: async (tx, id) => { await enqueueMessageAnalysis(id, tx); },
           });
           contextBus.emit("message_created", { eventId: event.id, message });
-          processMessageContext(message.id, creatorId, event.id, msgTrimmed).catch(() => {});
 
           // Give the creator a "coming" signal automatically
           const comingEmoji = await prisma.emojiType.findUnique({ where: { name: "coming" } });
@@ -101,33 +105,6 @@ export async function eventRoutes(app: FastifyInstance) {
           }
         }
 
-        // Create field polls for missing event details
-        if (setupAnalysis) {
-          for (const fieldPoll of setupAnalysis.fieldPolls) {
-            await createPollForEvent({
-              eventId: event.id,
-              userId: creatorId,
-              question: fieldPoll.question,
-              options: fieldPoll.options,
-              setupField: fieldPoll.field,
-              allowsSuggestions: fieldPoll.field === "description" || fieldPoll.options.length === 0,
-              isAutoPoll: true,
-            });
-          }
-          // Create polls from questions in the initial message (open-ended — allow suggestions)
-          for (const qPoll of setupAnalysis.questionPolls) {
-            await createPollForEvent({
-              eventId: event.id,
-              userId: creatorId,
-              question: qPoll.question,
-              options: qPoll.options.map((o) => ({ optionText: o })),
-              allowsMultiple: qPoll.allowsMultiple,
-              allowsSuggestions: true,
-              isAutoPoll: true,
-            });
-          }
-        }
-
         return event;
       } catch {
         reply.status(400).send({ error: "Event creation failed" });
@@ -135,30 +112,18 @@ export async function eventRoutes(app: FastifyInstance) {
     }
   );
 
-  // GET /events/:id — auth optional (unauthenticated requests skip membership check, used by /demo)
-  app.get(
-    "/events/:id",
-    async (request, reply) => {
-      const id = Number((request.params as { id: string }).id);
-
-      const event = await prisma.event.findUnique({ where: { id } });
-      if (!event) return reply.status(404).send({ error: "Event not found" });
-
-      // If authenticated, enforce membership
-      try {
-        await request.jwtVerify();
-        const userId = (request.user as { userId: number }).userId;
-        const membership = await prisma.groupMember.findUnique({
-          where: { userId_groupId: { userId, groupId: event.groupId } },
-        });
-        if (!membership) return reply.status(403).send({ error: "Not a member" });
-      } catch {
-        // No valid auth — allow read-only access (demo mode)
-      }
-
-      return event;
+  app.get("/events/:id", async (request, reply) => {
+    const id = Number((request.params as { id: string }).id);
+    if (!Number.isInteger(id) || id <= 0) return reply.status(400).send({ error: "Invalid event" });
+    const event = await prisma.event.findUnique({ where: { id } });
+    if (!event) return reply.status(404).send({ error: "Event not found" });
+    const viewer = await getOptionalViewer(request);
+    if (!(viewer !== undefined && await isGroupMember(event.groupId, viewer))
+      && (await getDemoGroupId()) !== event.groupId) {
+      return reply.status(viewer === undefined ? 401 : 403).send({ error: "Not a member" });
     }
-  );
+    return event;
+  });
 
   // PATCH /events/:id — update event details
   app.patch(

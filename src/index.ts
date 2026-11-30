@@ -19,6 +19,10 @@ import { EMOJI_TYPE_SEEDS } from "./lib/context.js";
 import { contextBus } from "./lib/contextBroadcast.js";
 import { pollRoutes } from "./routes/polls.js";
 import { demoRoutes } from "./routes/demo.js";
+import { plannerRoutes } from "./routes/planner.js";
+import { startEventPlanner } from "./lib/eventPlanner.js";
+import { startMessageAnalysisWorker } from "./lib/messageAnalysisQueue.js";
+import { getDemoGroupId, isGroupMember } from "./lib/chatAccess.js";
 
 const app = Fastify({ logger: true });
 
@@ -69,6 +73,11 @@ await app.register(messageRoutes);
 await app.register(roundtableRoutes);
 await app.register(pollRoutes);
 await app.register(demoRoutes);
+await app.register(plannerRoutes);
+
+const stopPlanner = startEventPlanner(app.log);
+const stopAnalysis = startMessageAnalysisWorker();
+app.addHook("onClose", async () => { stopAnalysis(); stopPlanner(); });
 
 const port = Number(process.env.PORT ?? 3000);
 const host = process.env.HOST ?? "0.0.0.0";
@@ -94,14 +103,31 @@ const wss = new WebSocketServer({ server: app.server });
 const connections = new Map<number, Set<WebSocket>>();
 
 wss.on("connection", (ws, req) => {
-  const url = new URL(req.url ?? "/", "http://x");
-  const eventId = Number(url.searchParams.get("eventId"));
-  if (!eventId) return ws.close();
-
-  if (!connections.has(eventId)) connections.set(eventId, new Set());
-  connections.get(eventId)!.add(ws);
-
-  ws.on("close", () => connections.get(eventId)?.delete(ws));
+  void (async () => {
+    const origin = req.headers.origin;
+    if (origin && !allowedOrigins.includes(origin)) return ws.close(1008, "Not available");
+    const url = new URL(req.url ?? "/", "http://x");
+    const eventId = Number(url.searchParams.get("eventId"));
+    if (!Number.isInteger(eventId) || eventId <= 0 || eventId > 2147483647) {
+      return ws.close(1008, "Not available");
+    }
+    const event = await prisma.event.findUnique({ where: { id: eventId }, select: { groupId: true } });
+    if (!event) return ws.close(1008, "Not available");
+    let member = false;
+    const token = app.parseCookie(req.headers.cookie ?? "").access_token;
+    if (token) {
+      try {
+        const actor = app.jwt.verify<{userId:number;jti?:string}>(token);
+        member = !(actor.jti && isRevoked(actor.jti)) && await isGroupMember(event.groupId, actor.userId);
+      } catch { /* a public demo socket can still connect */ }
+    }
+    if (!member && (await getDemoGroupId()) !== event.groupId) return ws.close(1008, "Not available");
+    if (ws.readyState !== WebSocket.OPEN) return;
+    const clients = connections.get(eventId) ?? new Set<WebSocket>();
+    connections.set(eventId, clients);
+    clients.add(ws);
+    ws.on("close", () => { clients.delete(ws); if (clients.size === 0) connections.delete(eventId); });
+  })().catch(() => ws.close(1011, "Chat unavailable"));
 });
 
 contextBus.on("context_updated", ({ eventId, userId }: { eventId: number; userId: number }) => {
@@ -111,7 +137,8 @@ contextBus.on("context_updated", ({ eventId, userId }: { eventId: number; userId
   });
 });
 
-contextBus.on("message_created", ({ eventId, message }: { eventId: number; message: unknown }) => {
+contextBus.on("message_created", ({ eventId, message }: { eventId: number; message: {recipientId?: number | null} }) => {
+  if (message.recipientId != null) return;
   const payload = JSON.stringify({ type: "new_message", message });
   connections.get(eventId)?.forEach(ws => {
     if (ws.readyState === WebSocket.OPEN) ws.send(payload);

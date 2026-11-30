@@ -1,9 +1,10 @@
+import { initializeEventPlanner } from "../lib/eventPlanner.js";
 import { createMessageWithConversation } from "../lib/conversations.js";
 import { FastifyInstance } from "fastify";
 import { prisma } from "../lib/prisma.js";
 import { addUserToGroup } from "./groupMembers.js";
 import { analyzeEventSetup } from "../lib/context.js";
-import { createPollForEvent } from "../lib/pollWorkflows.js";
+import { enqueueMessageAnalysis } from "../lib/messageAnalysisQueue.js";
 
 async function groupView(groupId: number) {
   const group = await prisma.group.findUnique({
@@ -32,13 +33,13 @@ export async function groupRoutes(app: FastifyInstance) {
       const trimmedName = name?.trim();
       const trimmedInitialMessage = initialMessage?.trim() ?? "";
 
-      if (!trimmedName) {
+      if (!trimmedName || trimmedName.toLowerCase() === "demo") {
         return reply.status(400).send({ error: "Group name is required" });
       }
 
       try {
         const setup = trimmedInitialMessage
-          ? await analyzeEventSetup({ groupName: trimmedName, initialMessage: trimmedInitialMessage })
+          ? await analyzeEventSetup({ groupName: trimmedName, initialMessage: trimmedInitialMessage }).catch(() => null)
           : null;
 
         const group = await prisma.group.create({ data: { creatorId, name: trimmedName } });
@@ -55,39 +56,13 @@ export async function groupRoutes(app: FastifyInstance) {
           },
         });
 
+        await initializeEventPlanner(event.id);
+
         if (trimmedInitialMessage) {
           await createMessageWithConversation({
             eventId: event.id, senderId: creatorId, content: trimmedInitialMessage,
+            afterCreate: async (tx, id) => { await enqueueMessageAnalysis(id, tx); },
           });
-        }
-
-        if (setup) {
-          for (const poll of setup.questionPolls) {
-            await createPollForEvent({
-              eventId: event.id,
-              userId: creatorId,
-              question: poll.question,
-              options: poll.options.map((optionText) => ({ optionText })),
-              allowsMultiple: poll.allowsMultiple,
-              isAutoPoll: true,
-            });
-          }
-
-          const missingFields = new Set(
-            (["name", "location", "eventTime", "description"] as const).filter((field) => !setup.extracted[field]),
-          );
-
-          for (const poll of setup.fieldPolls.filter((candidate) => missingFields.has(candidate.field))) {
-            await createPollForEvent({
-              eventId: event.id,
-              userId: creatorId,
-              question: poll.question,
-              options: poll.options,
-              allowsMultiple: false,
-              setupField: poll.field,
-              isAutoPoll: true,
-            });
-          }
         }
 
         return groupView(group.id);
@@ -147,58 +122,20 @@ export async function groupRoutes(app: FastifyInstance) {
         eventTime?: string | null;
         description?: string | null;
       };
-
       const membership = await prisma.groupMember.findUnique({
         where: { userId_groupId: { userId, groupId: id } },
       });
-      if (!membership) return reply.status(403).send({ error: "Not a member" });
-
+      if (!membership || !["owner", "admin"].includes(membership.role)) {
+        return reply.status(403).send({ error: "You cannot update this group" });
+      }
+      if (location !== undefined || eventTime !== undefined || description !== undefined) {
+        return reply.status(403).send({ error: "Event details are managed by the planner or poll results" });
+      }
+      if (typeof name !== "string" || !name.trim() || name.trim().toLowerCase() === "demo") {
+        return reply.status(400).send({ error: "Choose a valid group name" });
+      }
       try {
-        if (name !== undefined) {
-          await prisma.group.update({ where: { id }, data: { name } });
-        }
-
-        const wantsPrimaryEventUpdate =
-          name !== undefined ||
-          location !== undefined ||
-          eventTime !== undefined ||
-          description !== undefined;
-
-        if (wantsPrimaryEventUpdate) {
-          const primaryEvent = await prisma.event.findFirst({
-            where: { groupId: id },
-            orderBy: { createdAt: "asc" },
-          });
-
-          const eventData = {
-            ...(name !== undefined && { name }),
-            ...(location !== undefined && { location }),
-            ...(eventTime !== undefined && { eventTime: eventTime ? new Date(eventTime) : null }),
-            ...(description !== undefined && { description }),
-          };
-
-          if (primaryEvent) {
-            await prisma.event.update({
-              where: { id: primaryEvent.id },
-              data: eventData,
-            });
-          } else {
-            const group = await prisma.group.findUnique({ where: { id } });
-            if (!group) return reply.status(404).send({ error: "Group not found" });
-
-            await prisma.event.create({
-              data: {
-                groupId: id,
-                creatorId: userId,
-                name: name ?? group.name,
-                ...(location !== undefined && { location }),
-                ...(eventTime !== undefined && { eventTime: eventTime ? new Date(eventTime) : null }),
-                ...(description !== undefined && { description }),
-              },
-            });
-          }
-        }
-
+        await prisma.group.update({ where: { id }, data: { name: name.trim() } });
         return groupView(id);
       } catch {
         reply.status(400).send({ error: "Update failed" });
