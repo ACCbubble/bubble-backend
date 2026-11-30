@@ -1,3 +1,4 @@
+import { wakePlannerForPoll } from "../lib/plannerPollDecisions.js";
 import { FastifyInstance, type FastifyRequest } from "fastify";
 import OpenAI from "openai";
 import { prisma } from "../lib/prisma.js";
@@ -354,7 +355,10 @@ export async function pollRoutes(app: FastifyInstance) {
         return reply.status(400).send({ error: "Option does not belong to this poll" });
       }
 
-      const existingVotes = await prisma.votes.findMany({
+      await prisma.$transaction(async tx => {
+        const [locked] = await tx.$queryRaw<{is_active:boolean|null}[]>`SELECT is_active FROM polls WHERE id=${pollId} FOR UPDATE`;
+        if (!locked || locked.is_active === false) throw new Error("Poll is closed");
+      const existingVotes = await tx.votes.findMany({
         where: {
           poll_id: pollId,
           user_id: userId,
@@ -376,16 +380,16 @@ export async function pollRoutes(app: FastifyInstance) {
         .map((selectedId) => existingByOptionId.get(selectedId))
         .filter((vote): vote is NonNullable<typeof vote> => Boolean(vote));
 
-      await prisma.$transaction([
-        ...(toDelete.length > 0 ? [prisma.votes.deleteMany({ where: { id: { in: toDelete } } })] : []),
+      await Promise.all([
+        ...(toDelete.length > 0 ? [tx.votes.deleteMany({ where: { id: { in: toDelete } } })] : []),
         ...toRefresh.map((vote) =>
-          prisma.votes.update({
+          tx.votes.update({
             where: { id: vote.id },
             data: { created_at: new Date() },
           }),
         ),
         ...toCreate.map((selectedId) =>
-          prisma.votes.create({
+          tx.votes.create({
             data: {
               poll_id: pollId,
               user_id: userId,
@@ -395,8 +399,10 @@ export async function pollRoutes(app: FastifyInstance) {
           }),
         ),
       ]);
+      });
 
       await syncEventFieldFromPollWinner(pollId);
+      if (process.env.BUBBLE_EVENT_PLANNER !== "0") await wakePlannerForPoll(pollId).catch(() => request.log.warn("Bubble could not queue a poll review."));
       contextBus.emit("poll_updated", { eventId: poll.event_id, pollId });
 
       return {
@@ -444,20 +450,15 @@ export async function pollRoutes(app: FastifyInstance) {
         optionValue = iso;
       }
 
-      // Create the option then immediately vote for it
-      const option = await prisma.options.create({
-        data: { poll_id: pollId, option_text: trimmed, option_value: optionValue },
+      await prisma.$transaction(async tx => {
+        const [locked] = await tx.$queryRaw<{is_active:boolean|null}[]>`SELECT is_active FROM polls WHERE id=${pollId} FOR UPDATE`;
+        if (!locked || locked.is_active === false) throw new Error("Poll is closed");
+        const option = await tx.options.create({data:{poll_id:pollId,option_text:trimmed,option_value:optionValue}});
+        await tx.votes.deleteMany({where:{poll_id:pollId,user_id:userId}});
+        await tx.votes.create({data:{poll_id:pollId,user_id:userId,option_id:option.id,created_at:new Date()}});
       });
-
-      // Remove any existing votes by this user on this poll then cast for the new option
-      await prisma.$transaction([
-        prisma.votes.deleteMany({ where: { poll_id: pollId, user_id: userId } }),
-        prisma.votes.create({
-          data: { poll_id: pollId, user_id: userId, option_id: option.id, created_at: new Date() },
-        }),
-      ]);
-
       await syncEventFieldFromPollWinner(pollId);
+      if (process.env.BUBBLE_EVENT_PLANNER !== "0") await wakePlannerForPoll(pollId).catch(() => request.log.warn("Bubble could not queue a poll review."));
       contextBus.emit("poll_updated", { eventId: poll.event_id, pollId });
 
       return {

@@ -99,11 +99,11 @@ export async function roundtableRoutes(app: FastifyInstance) {
       // before any emoji was stored. Limit work and apply the same visibility filters.
       prisma.$queryRaw<{id: number; sender_id: number; created_at: Date; content: string}[]>`
         SELECT id, sender_id, created_at, content FROM (
-          SELECT m.id, m.sender_id, m.created_at, left(m.content, 101) AS content,
+          SELECT m.id, m.sender_id, m.created_at, left(m.content, 600) AS content,
             row_number() OVER (PARTITION BY m.sender_id ORDER BY m.created_at DESC, m.id DESC) AS sequence
           FROM messages m JOIN events e ON e.id = m.event_id
           WHERE ${scope} AND m.recipient_id IS NULL AND m.content NOT LIKE '[AUTO_POLL:%'
-            AND char_length(m.content) <= 101 ${visible}
+            AND char_length(m.content) <= 600 ${visible}
         ) AS recent_signals WHERE sequence <= 40
         ORDER BY created_at DESC, id DESC LIMIT 600`,
       prisma.emojiType.findMany({ select: { id: true, name: true } }),

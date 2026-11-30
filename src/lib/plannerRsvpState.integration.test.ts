@@ -55,7 +55,7 @@ test('Agent 2 and the real Round Table reconcile explicit yes, condition, confir
       [{status:'coming',fact:'unreported'}]);
     assert.equal((await badge())?.emojiId,yes.id);
     assert.deepEqual((await badge())?.topQuotes,['actually i can go',condition.content]);
-    await latest(await chat(andy.id,"I'm bringing my cat"));
+    await latest(await chat(andy.id,"im bringing my cat. Should we go to the zoo instead"));
     assert.equal((await badge())?.emojiId,no.id);
     await latest(await chat(andy.id,"Actually I'm not bringing my cat"));
     assert.equal((await badge())?.emojiId,yes.id);
