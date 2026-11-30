@@ -8,6 +8,7 @@ import { ATTRIBUTE_DEFS } from "../lib/context.js";
 import { writePoll } from "../lib/pollWorkflows.js";
 
 const SALT_ROUNDS = 12;
+const DEMO_MEMBER_LIMIT = 30;
 const ACCESS_TOKEN_TTL = "15m";
 const REFRESH_TOKEN_DAYS = 30;
 
@@ -58,8 +59,8 @@ export async function demoRoutes(app: FastifyInstance) {
     }
 
     const memberCount = await prisma.groupMember.count({ where: { groupId: demoGroup.id } });
-    if (memberCount >= 15) {
-      return reply.status(409).send({ error: "The demo is full (15 people max). Check back later!" });
+    if (memberCount >= DEMO_MEMBER_LIMIT) {
+      return reply.status(409).send({ error: `The demo is full (${DEMO_MEMBER_LIMIT} people max). Check back later!` });
     }
 
     const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
