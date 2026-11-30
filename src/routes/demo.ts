@@ -117,6 +117,7 @@ export async function demoRoutes(app: FastifyInstance) {
     const regular = process.env.DEMO_RESET_SECRET;
     const onceHash = process.env.DEMO_RESET_ONCE_SHA256 ?? "";
     const onceEventId = Number(process.env.DEMO_RESET_ONCE_EVENT_ID);
+    const empty = (request.query as { mode?: string }).mode === "empty";
     const secretMatches = (sha: string) => /^[a-f0-9]{64}$/.test(sha)
       && !!supplied
       && crypto.timingSafeEqual(Buffer.from(hashToken(supplied), "hex"), Buffer.from(sha, "hex"));
@@ -156,10 +157,11 @@ export async function demoRoutes(app: FastifyInstance) {
       const event = await tx.event.create({ data: {
         groupId: group.id,
         creatorId: group.creatorId,
-        name: "Final Bubble Meetup",
-        location: "The Rev at Northgate Rooftop",
-        description: "Final Bubble Meeting",
+        name: empty ? "Demo" : "Final Bubble Meetup",
+        location: empty ? null : "The Rev at Northgate Rooftop",
+        description: empty ? null : "Final Bubble Meeting",
       } });
+      if (empty) return { ok: true, groupId: group.id, eventId: event.id } as const;
       const conversation = await tx.conversation.create({ data: { eventId: event.id } });
       const common = { eventId: event.id, senderId: group.creatorId, conversationId: conversation.id };
       const message = await tx.message.create({ data: { ...common, content: initialMessage } });
