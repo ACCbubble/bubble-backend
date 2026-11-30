@@ -18,12 +18,14 @@ const no = /^(?:(?:actually|update|no|sorry)[, ]+)*(?:i (?:can'?t|cannot|won'?t)
 const normalize = (text: string) => text.trim().replace(/[‘’]/g, "'").replace(/\s+/g, ' ');
 const subjectKey = (s: string): string => s.toLowerCase().replace(/^(?:a|any) /, '').replace(/s$/, '');
 
+// Recognize an explicitly stated fact even if a separate sentence asks a question.
+const clauses = (content:string) => content.trim().split(/(?<=[.!?])\s+|\n+/u).map(normalize).filter(text=>text.length<=100);
+
 export const isRsvpReviewRelevant = (content: string): boolean => {
-  const text = normalize(content);
-  return text.length <= 100 && (condition.test(text) || personalFact.test(text) || eventNo.test(text) || explicitRsvp(text) !== null);
+  return !content.trimStart().startsWith("[AUTO_POLL:") && clauses(content).some(text=>condition.test(text) || personalFact.test(text) || eventNo.test(text) || explicitRsvp(text) !== null);
 };
 
-export const isConditionalRsvp = (content: string) => condition.test(normalize(content));
+export const isConditionalRsvp = (content: string) => clauses(content).some(text=>condition.test(text));
 
 export function explicitRsvp(content: string): Status | null {
   const text = normalize(content);
@@ -39,8 +41,8 @@ export function deriveConditionalRsvps(messages: readonly RsvpMessage[]): Condit
   for (const message of messages) {
     // Ignore synthetic announcements; accept only short, complete, anchored
     // statements as facts, not mentions, requests, quotes, or speculation.
-    if (message.content.length > 100) continue;
-    const text = normalize(message.content);
+    if (message.content.length > 600 || message.content.trimStart().startsWith('[AUTO_POLL:')) continue;
+    for (const text of clauses(message.content)) {
     const clause = text.match(condition);
     if (clause) {
       active.set(message.userId, { message, subject: subjectKey(clause[1]) });
@@ -61,6 +63,7 @@ export function deriveConditionalRsvps(messages: readonly RsvpMessage[]): Condit
     }
     const cancellation = text.match(eventNo);
     if (cancellation) eventAbsence.set(subjectKey(cancellation[1]), message.id);
+    }
   }
 
   return [...active].map(([userId, { message, subject }]) => {

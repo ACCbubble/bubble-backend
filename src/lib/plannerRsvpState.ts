@@ -6,7 +6,7 @@ export async function recentRsvpEvidence(eventId: number, throughId: number) {
   const rows = await prisma.$queryRaw<RsvpMessage[]>`
     SELECT id, sender_id AS "userId", content FROM messages
     WHERE event_id=${eventId} AND id<=${throughId} AND recipient_id IS NULL
-      AND content NOT LIKE '[AUTO_POLL:%' AND char_length(content)<=100
+      AND content NOT LIKE '[AUTO_POLL:%' AND char_length(content)<=600
     ORDER BY id DESC LIMIT 300`;
   return rows.reverse();
 }
