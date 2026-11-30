@@ -1,3 +1,4 @@
+import { createSetupPolls } from "../lib/automaticPolls.js";
 import { initializeEventPlanner } from "../lib/eventPlanner.js";
 import { createMessageWithConversation } from "../lib/conversations.js";
 import { FastifyInstance } from "fastify";
@@ -50,6 +51,7 @@ export async function eventRoutes(app: FastifyInstance) {
 
       try {
         const msgTrimmed = initialMessage?.trim() ?? "";
+        if (msgTrimmed.startsWith("[AUTO_POLL:")) return reply.status(400).send({ error: "Use ordinary text for the opening message" });
 
         // Analyze the initial message via GPT to extract event fields and generate polls
         let setupAnalysis = null;
@@ -105,6 +107,7 @@ export async function eventRoutes(app: FastifyInstance) {
           }
         }
 
+        await createSetupPolls({ event, userId: creatorId, setup: setupAnalysis, text: msgTrimmed });
         return event;
       } catch {
         reply.status(400).send({ error: "Event creation failed" });

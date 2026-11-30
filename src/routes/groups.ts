@@ -1,3 +1,4 @@
+import { createSetupPolls } from "../lib/automaticPolls.js";
 import { initializeEventPlanner } from "../lib/eventPlanner.js";
 import { createMessageWithConversation } from "../lib/conversations.js";
 import { FastifyInstance } from "fastify";
@@ -32,6 +33,7 @@ export async function groupRoutes(app: FastifyInstance) {
       const creatorId = request.user.userId;
       const trimmedName = name?.trim();
       const trimmedInitialMessage = initialMessage?.trim() ?? "";
+      if (trimmedInitialMessage.startsWith("[AUTO_POLL:")) return reply.status(400).send({ error: "Use ordinary text for the opening message" });
 
       if (!trimmedName || trimmedName.toLowerCase() === "demo") {
         return reply.status(400).send({ error: "Group name is required" });
@@ -65,6 +67,9 @@ export async function groupRoutes(app: FastifyInstance) {
           });
         }
 
+        if (trimmedInitialMessage) {
+          await createSetupPolls({ event, userId: creatorId, setup, text: trimmedInitialMessage });
+        }
         return groupView(group.id);
       } catch {
         reply.status(400).send({ error: "Group creation failed" });

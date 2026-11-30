@@ -1,11 +1,21 @@
-import { FastifyInstance } from "fastify";
+import { FastifyInstance, type FastifyRequest } from "fastify";
 import OpenAI from "openai";
 import { prisma } from "../lib/prisma.js";
 import { contextBus } from "../lib/contextBroadcast.js";
 import { formatPollState, normalizeVoteSelection } from "../lib/polls.js";
 import { createPollForEvent, syncEventFieldFromPollWinner } from "../lib/pollWorkflows.js";
 
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+import { getDemoGroupId, getOptionalViewer, isGroupMember } from "../lib/chatAccess.js";
+
+async function canAccessPolls(request: FastifyRequest, groupId: number, write = false, claimedUserId?: number) {
+  const viewer = await getOptionalViewer(request);
+  if (viewer !== undefined && (claimedUserId === undefined || viewer === claimedUserId) && await isGroupMember(groupId, viewer)) return true;
+  return !write && claimedUserId === undefined && groupId === await getDemoGroupId();
+}
+
+async function groupForEvent(eventId: number | null) {
+  return eventId === null ? undefined : (await prisma.event.findUnique({ where: { id: eventId }, select: { groupId: true } }))?.groupId;
+}
 
 async function parseTimeToIso(text: string, timezone?: string): Promise<string | null> {
   try {
@@ -15,7 +25,7 @@ async function parseTimeToIso(text: string, timezone?: string): Promise<string |
     // Fall back to GPT for natural language like "11pm", "tomorrow 7pm", etc.
     const tz = timezone ?? "America/Chicago";
     const localNow = new Date().toLocaleString("en-US", { timeZone: tz });
-    const res = await openai.chat.completions.create({
+    const res = await new OpenAI({ timeout: 12_000, maxRetries: 0 }).chat.completions.create({
       model: "gpt-4o-mini",
       messages: [
         {
@@ -66,14 +76,14 @@ function normalizePollPayload(payload: CreatePollPayload): { error: string } | {
     return { error: "Invalid userId" } as const;
   }
 
-  if (!payload.question || payload.question.trim().length === 0) {
+  if (typeof payload.question !== "string" || payload.question.trim().length === 0 || payload.question.length > 200) {
     return { error: "Question is required" } as const;
   }
 
   if (
     !Array.isArray(payload.options) ||
-    payload.options.length < 2 ||
-    payload.options.some((option) => typeof option !== "string" || option.trim().length === 0)
+    payload.options.length < 2 || payload.options.length > 12 ||
+    payload.options.some((option) => typeof option !== "string" || option.trim().length === 0 || option.length > 200)
   ) {
     return { error: "Options must be an array of at least 2 non-empty strings" } as const;
   }
@@ -114,9 +124,9 @@ async function loadPollState(pollId: number, viewerUserId?: number) {
 }
 
 export async function pollRoutes(app: FastifyInstance) {
-  app.post("/events/:eventId/polls", async (request, reply) => {
+  app.post("/events/:eventId/polls", { preHandler: [app.authenticate] }, async (request, reply) => {
     const eventId = Number((request.params as { eventId: string }).eventId);
-    const payload = request.body as CreatePollPayload;
+    const payload = (request.body ?? {}) as CreatePollPayload;
 
     if (!Number.isInteger(eventId) || eventId <= 0) {
       return reply.status(400).send({ error: "Invalid eventId" });
@@ -128,6 +138,8 @@ export async function pollRoutes(app: FastifyInstance) {
         return reply.status(400).send({ error: normalized.error });
       }
 
+      const groupId = await groupForEvent(eventId);
+      if (!groupId || !await canAccessPolls(request, groupId, true, normalized.value.userId)) return reply.status(403).send({ error: "Chat membership required" });
       const result = await createPollForEvent({
         eventId,
         userId: normalized.value.userId,
@@ -149,14 +161,13 @@ export async function pollRoutes(app: FastifyInstance) {
       app.log.error(error);
       return reply.status(400).send({
         error: "Poll creation failed",
-        details: String(error),
       });
     }
   });
 
-  app.post("/groups/:groupId/polls", async (request, reply) => {
+  app.post("/groups/:groupId/polls", { preHandler: [app.authenticate] }, async (request, reply) => {
     const groupId = Number((request.params as { groupId: string }).groupId);
-    const payload = request.body as CreatePollPayload;
+    const payload = (request.body ?? {}) as CreatePollPayload;
 
     if (!Number.isInteger(groupId) || groupId <= 0) {
       return reply.status(400).send({ error: "Invalid groupId" });
@@ -173,6 +184,7 @@ export async function pollRoutes(app: FastifyInstance) {
         return reply.status(400).send({ error: normalized.error });
       }
 
+      if (!await canAccessPolls(request, groupId, true, normalized.value.userId)) return reply.status(403).send({ error: "Chat membership required" });
       const result = await createPollForEvent({
         eventId,
         userId: normalized.value.userId,
@@ -194,7 +206,6 @@ export async function pollRoutes(app: FastifyInstance) {
       app.log.error(error);
       return reply.status(400).send({
         error: "Poll creation failed",
-        details: String(error),
       });
     }
   });
@@ -209,6 +220,8 @@ export async function pollRoutes(app: FastifyInstance) {
     }
 
     try {
+      const groupId = await groupForEvent(eventId);
+      if (!groupId || !await canAccessPolls(request, groupId, false, viewerUserId)) return reply.status(403).send({ error: "Chat membership required" });
       const polls = await prisma.polls.findMany({
         where: { event_id: eventId },
         orderBy: { id: "desc" },
@@ -238,6 +251,7 @@ export async function pollRoutes(app: FastifyInstance) {
     }
 
     try {
+      if (!groupId || !await canAccessPolls(request, groupId, false, viewerUserId)) return reply.status(403).send({ error: "Chat membership required" });
       const events = await prisma.event.findMany({ where: { groupId }, select: { id: true } });
       const eventIds = events.map((event) => event.id);
       const polls = await prisma.polls.findMany({
@@ -275,6 +289,8 @@ export async function pollRoutes(app: FastifyInstance) {
         return reply.status(404).send({ error: "Poll not found" });
       }
 
+      const groupId = await groupForEvent(poll.eventId);
+      if (!groupId || !await canAccessPolls(request, groupId, false, viewerUserId)) return reply.status(403).send({ error: "Chat membership required" });
       return poll;
     } catch (error) {
       app.log.error(error);
@@ -282,9 +298,9 @@ export async function pollRoutes(app: FastifyInstance) {
     }
   });
 
-  app.post("/polls/:pollId/votes", async (request, reply) => {
+  app.post("/polls/:pollId/votes", { preHandler: [app.authenticate] }, async (request, reply) => {
     const pollId = Number((request.params as { pollId: string }).pollId);
-    const { userId, optionId, optionIds } = request.body as {
+    const { userId, optionId, optionIds } = (request.body ?? {}) as {
       userId: number;
       optionId?: number;
       optionIds?: number[];
@@ -310,6 +326,8 @@ export async function pollRoutes(app: FastifyInstance) {
         return reply.status(404).send({ error: "Poll not found" });
       }
 
+      const groupId = await groupForEvent(poll.event_id);
+      if (!groupId || !await canAccessPolls(request, groupId, true, userId)) return reply.status(403).send({ error: "Chat membership required" });
       if (poll.is_active === false) {
         return reply.status(400).send({ error: "Poll is no longer active" });
       }
@@ -392,9 +410,9 @@ export async function pollRoutes(app: FastifyInstance) {
     }
   });
 
-  app.post("/polls/:pollId/suggestions", async (request, reply) => {
+  app.post("/polls/:pollId/suggestions", { preHandler: [app.authenticate] }, async (request, reply) => {
     const pollId = Number((request.params as { pollId: string }).pollId);
-    const { userId, optionText, timezone } = request.body as { userId: number; optionText: string; timezone?: string };
+    const { userId, optionText, timezone } = (request.body ?? {}) as { userId: number; optionText: string; timezone?: string };
 
     if (!Number.isInteger(pollId) || pollId <= 0) {
       return reply.status(400).send({ error: "Invalid pollId" });
@@ -403,13 +421,15 @@ export async function pollRoutes(app: FastifyInstance) {
       return reply.status(400).send({ error: "Invalid userId" });
     }
     const trimmed = typeof optionText === "string" ? optionText.trim() : "";
-    if (!trimmed) {
-      return reply.status(400).send({ error: "optionText is required" });
+    if (!trimmed || trimmed.length > 200) {
+      return reply.status(400).send({ error: "Enter a suggestion of up to 200 characters" });
     }
 
     try {
       const poll = await prisma.polls.findUnique({ where: { id: pollId } });
       if (!poll) return reply.status(404).send({ error: "Poll not found" });
+      const groupId = await groupForEvent(poll.event_id);
+      if (!groupId || !await canAccessPolls(request, groupId, true, userId)) return reply.status(403).send({ error: "Chat membership required" });
       if (!poll.allows_suggestions) return reply.status(400).send({ error: "Poll does not allow suggestions" });
       if (poll.is_active === false) return reply.status(400).send({ error: "Poll is no longer active" });
       if (poll.expires_at && new Date(poll.expires_at) < new Date()) {
@@ -420,7 +440,8 @@ export async function pollRoutes(app: FastifyInstance) {
       let optionValue = trimmed;
       if (poll.setup_field === "eventTime") {
         const iso = await parseTimeToIso(trimmed, timezone);
-        if (iso) optionValue = iso;
+        if (!iso) return reply.status(400).send({ error: "Enter a date and time Bubble can recognize" });
+        optionValue = iso;
       }
 
       // Create the option then immediately vote for it
