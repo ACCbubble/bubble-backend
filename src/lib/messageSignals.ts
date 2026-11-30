@@ -50,29 +50,33 @@ export function viewerSignalWeight(emoji: string, attributes: ReadonlyMap<string
 export function explicitMessageSignals(content: string, emojiTypes: ReadonlyArray<{ id: number; name: string }>): Signal[] {
   const text = content.trim().replace(/[’‘]/gu, "'");
   const cases: Array<[string, RegExp]> = [
-    ['not_coming', /^(?:sorry[, ]+)?(?:I (?:can'?t|cannot|won't) (?:make it|come|attend|be there)|I(?:'m| am) not coming)\b/i],
-    ['maybe', /^(?:I might (?:come|make it|be there)|(?:I(?:'m| am) )?not sure (?:if I|I can))\b/i],
-    ['coming_late', /^(?:I(?:'ll| will) (?:be|arrive) late|(?:I(?:'m| am) )?running late)\b/i],
-    ['coming', /^(?:I(?:'ll| will) be there|I(?:'m| am) (?:in(?=[.!]?$)|coming)|count me in)\b/i],
-    ['needs_ride', /^(?:I need a (?:ride|lift)|can (?:someone|anyone) give me a ride)\b/i],
+    ['not_coming', /^(?:sorry[, ]+)?(?:I (?:can'?t|cannot|won'?t) (?:make it|come|attend|be there)|I(?:'?m| am) not (?:coming|going|attending))\b/i],
+    ['maybe', /^(?:I might (?:come|make it|be there)|(?:I(?:'?m| am) )?not sure (?:if I|I can))\b/i],
+    ['coming_late', /^(?:I(?:'?ll| will) (?:be|arrive) late|(?:I(?:'?m| am) )?running late)\b/i],
+    ['coming', /^(?:I(?:'?ll| will) be there|I(?:'?m| am) (?:in(?=[.!]?$)|coming)|count me in)\b/i],
+    ['needs_ride', /^I need a (?:ride|lift)\b/i],
     ['offering_ride', /^I can (?:give (?:you|people|someone|anyone) a ride|drive (?:you|people|anyone|everyone))\b/i],
-    ['bringing_food', /^I(?:'ll| will| can) bring (?:some )?(?:food|snacks|pizza|tacos|chips|sandwiches)\b/i],
-    ['bringing_drinks', /^I(?:'ll| will| can) bring (?:some )?(?:drinks|water|soda|juice)\b/i],
-    ['excited', /^(?:I(?:'m| am) (?:so )?excited|can'?t wait)\b/i],
+    ['excited', /^(?:I(?:'?m| am) (?:so )?excited|can'?t wait)\b/i],
   ];
-  if (text.length <= 180 && !/\b(?:unless|if|maybe|not sure|but)\b/i.test(text)) {
-    for (const [name, pattern] of cases) {
-      const match = text.match(pattern);
-      const emoji = emojiTypes.find(type => type.name === name);
-      if (match && emoji && !text.endsWith('?')) {
-        return [{ name, emojiTypeId: emoji.id, confidence: 0.84, quote: content.trim().slice(0, match[0].length) }];
-      }
+  const results: Signal[] = [];
+  const add = (name: string, quote: string) => {
+    const emoji = emojiTypes.find(type => type.name === name);
+    if (emoji && quote.length <= 100) results.push({ name, emojiTypeId: emoji.id, confidence: 0.84, quote });
+  };
+  if (text.length <= 100 && !text.endsWith('?') && !/\b(?:unless|if|maybe|but|instead|not anymore|just kidding)\b/i.test(text)) {
+    const plain = content.trim();
+    const basic = cases.find(([, pattern]) => pattern.test(text));
+    if (basic) add(basic[0], plain);
+    const items = text.match(/^I(?:(?:'?m| am) (?:bringi(?:i)?ng)|(?:'?ll| will| can) bring)\s+([^.?!]+)[.!]?$/i)?.[1];
+    if (items && !/\b(?:not|no|don'?t|won'?t|can'?t|might)\b/i.test(items)) {
+      if (/\b(?:food|snacks?|pizzas?|tacos?|chips|sandwich(?:es)?|steaks?|burgers?|salad|pasta|chicken|fruit)\b/i.test(items)) add('bringing_food', plain);
+      if (/\b(?:drinks?|water|soda|juice|lemonade)\b/i.test(items)) add('bringing_drinks', plain);
+      if (/\b(?:(?:my|our|the|a) )?(?:dogs?|puppy|cats?|kitten|pets?)\b/i.test(items) && !/\b(?:hot dogs?|dog food|cat food|pet food)\b/i.test(items)) add('bringing_pet', plain);
     }
   }
+  if (results.length) return results;
   const question = content.trim().match(/(?:^|[.!]\s+)([^.!?\n]{4,99}\?)\s*$/u)?.[1];
-  const questionEmoji = emojiTypes.find(type => type.name === 'has_question');
-  if (question && questionEmoji && /^(?:where|when|what|which|should|can|could|are|do)\b/i.test(question)) {
-    return [{ name: questionEmoji.name, emojiTypeId: questionEmoji.id, confidence: 0.83, quote: question }];
-  }
-  return [];
+  if (question && /^can (?:someone|anyone) give me a (?:ride|lift)\b/i.test(question)) { add('needs_ride', question); return results; }
+  if (question && /^(?:where|when|what|which|should|can|could|are|do)\b/i.test(question)) add('has_question', question);
+  return results;
 }

@@ -14,6 +14,6 @@ createServer(async (req, res) => {
       return res.end(JSON.stringify({choices:[{message:{content:JSON.stringify({emojis:[{emojiId:id,confidence:0.91,quote:'bring the cooler'}]})},finish_reason:'stop'}]}));
     }
   }
-  res.statusCode = 429;
-  res.end(JSON.stringify({error:{message:'Fixture: provider throttled',type:'rate_limit_error'}}));
+  res.statusCode = process.env.FIXTURE_AUTH_ERROR === '1' ? 401 : 429;
+  res.end(JSON.stringify({error:{message:'Fixture: provider unavailable'}}));
 }).listen(39131,'127.0.0.1');

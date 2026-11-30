@@ -21,3 +21,21 @@ test('explicit badge fallback uses the sender’s exact words and avoids ambiguo
   }
   assert.deepEqual(explicitMessageSignals("I'll be there if my shift ends", types), []);
 });
+
+test('casual event replies support multiple signals without inventing attendance', () => {
+  const names = ['not_coming','coming','bringing_food','bringing_drinks','bringing_pet'];
+  const types = names.map((name, id) => ({ name, id: id + 1 }));
+  for (const [message, expected] of [
+    ['Im not going', ['not_coming']],
+    ['Im bringiing food', ['bringing_food']],
+    ['im bringing steak and water', ['bringing_food','bringing_drinks']],
+    ['im bringing food', ['bringing_food']],
+    ['im bringing my dog', ['bringing_pet']],
+    ["I’m bringing hot dogs", []],
+    ["I'm bringing my dog if she's calm", []],
+    ["I'm not bringing my dog", []],
+    ["I'm in Chicago", []],
+  ] as const) {
+    assert.deepEqual(explicitMessageSignals(message, types).map(signal => signal.name), expected, message);
+  }
+});
