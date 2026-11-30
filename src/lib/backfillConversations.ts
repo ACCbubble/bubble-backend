@@ -21,7 +21,7 @@ export async function backfillConversations() {
       );
 
       const messages = await tx.message.findMany({
-        where: { eventId: event.id },
+        where: { eventId: event.id, recipientId: null },
         orderBy: [{ createdAt: "asc" }, { id: "asc" }],
         select: {
           id: true,

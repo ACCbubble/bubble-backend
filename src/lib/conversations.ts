@@ -12,6 +12,8 @@ export async function createMessageWithConversation(input: {
   senderId: number;
   content: string;
   replyToId?: number;
+  recipientId?: number;
+  afterCreate?: (tx: Prisma.TransactionClient, messageId: number) => Promise<void>;
 }) {
   return prisma.$transaction(async (tx) => {
     // Lock this event while assigning conversations.
@@ -28,29 +30,26 @@ export async function createMessageWithConversation(input: {
     let conversationId: number | undefined;
 
     if (input.replyToId !== undefined) {
-      // A reply stays in the conversation of its original message.
-      const parent = await tx.message.findUnique({
-        where: { id: input.replyToId },
-        select: { eventId: true, conversationId: true },
-      });
-
-      if (!parent || parent.eventId !== input.eventId) {
-        throw new ConversationError("Invalid reply");
-      }
-
-      if (parent.conversationId === null) {
-        throw new ConversationError(
-          "Original message has not been grouped yet",
-        );
-      }
-
+      const parentSelect = { eventId: true, conversationId: true, senderId: true, recipientId: true } as const;
+      const parent = input.recipientId === undefined
+        ? await tx.message.findUnique({ where: { id: input.replyToId }, select: parentSelect })
+        : await tx.privateMessage.findUnique({ where: { id: input.replyToId }, select: parentSelect });
+      if (!parent || parent.eventId !== input.eventId) throw new ConversationError("Invalid reply");
+      const sameVisibility = input.recipientId === undefined
+        ? parent.recipientId === null
+        : (parent.recipientId === input.recipientId && parent.senderId === input.senderId)
+          || (parent.recipientId === input.senderId && parent.senderId === input.recipientId);
+      if (!sameVisibility) throw new ConversationError("Invalid reply");
+      if (parent.conversationId === null) throw new ConversationError("Original message has not been grouped yet");
       conversationId = parent.conversationId;
-    } else {
+    } else if (input.recipientId === undefined) {
+      // Private roots never join or move an active public conversation.
       // Replies to older conversations do not change the active conversation.
       const latest = await tx.message.findFirst({
         where: {
           eventId: input.eventId,
           replyToId: null,
+          recipientId: null,
           conversationId: { not: null },
         },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -74,18 +73,19 @@ export async function createMessageWithConversation(input: {
       conversationId = conversation.id;
     }
 
-    // Save the message and its conversation together.
-    return tx.message.create({
-      data: {
-        eventId: input.eventId,
-        senderId: input.senderId,
-        content: input.content,
-        conversationId,
-        replyToId: input.replyToId ?? null,
-      },
-      include: {
-        sender: { select: { id: true, name: true } },
-      },
-    });
+    const data = {
+      eventId: input.eventId,
+      senderId: input.senderId,
+      content: input.content,
+      conversationId,
+      replyToId: input.replyToId ?? null,
+    };
+    const include = { sender: { select: { id: true, name: true } } } as const;
+    if (input.recipientId !== undefined) {
+      return tx.privateMessage.create({ data: { ...data, recipientId: input.recipientId }, include });
+    }
+    const message = await tx.message.create({ data, include });
+    await input.afterCreate?.(tx, message.id);
+    return message;
   });
 }
