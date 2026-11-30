@@ -63,6 +63,10 @@ test("planner persists a checklist, guards actions, scopes private state and esc
       const content = JSON.stringify({ updates: [
         { key: "time", status: "resolved", value: "6 PM", quote: "Meet at 6 PM.", evidenceMessageId: first.id },
         { key: "activity", status: "resolved", value: "Camping", quote: "Go camping.", evidenceMessageId: first.id },
+      ], actions: [
+        {type:"promote", messageId:first.id, quote:first.content, show:true},
+        {type:"opening_position", messageId:first.id, quote:first.content},
+        {type:"promote", messageId:first.id, quote:"Made-up note about camping", show:true},
       ] });
       response.end(JSON.stringify({ choices: [{ message: { content, role: "assistant" } }] }));
     });
@@ -76,6 +80,10 @@ test("planner persists a checklist, guards actions, scopes private state and esc
       process.env.OPENAI_BASE_URL = `http://127.0.0.1:${address.port}/v1`;
       await processEventPlannerQueueOnce();
       assert.equal(seenProposalRequest, true);
+      const [autonomous] = await prisma.$queryRaw<{ promoted:boolean; opening:number }[]>`
+        SELECT m.promoted, p.message_id AS opening FROM planner_message_state m
+        JOIN planner_opening_position p ON p.event_id=m.event_id WHERE m.event_id=${event.id}`;
+      assert.deepEqual(autonomous,{promoted:true,opening:first.id});
       const completed = await getChecklist(event.id);
       assert.equal(completed.find(row => row.key === "time")?.value, "6 PM");
       assert.equal(completed.find(row => row.key === "activity")?.status, "open");

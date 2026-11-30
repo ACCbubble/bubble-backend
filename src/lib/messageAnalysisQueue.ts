@@ -1,3 +1,6 @@
+import { findOpenQuestionPoll, groundedModelPoll } from './automaticPolls.js'
+import { writePoll } from './pollWorkflows.js'
+import { isConditionalRsvp, isRsvpReviewRelevant } from './conditionalRsvp.js'
 import OpenAI from 'openai'
 import { randomUUID } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
@@ -36,6 +39,9 @@ export function normalizeMessageAnalysis(raw: unknown, userMessage: string, emoj
     attr.set(key, { key, signal, confidence, quote })
   }
   const signals = new Map<string, Signal>()
+  const conditional = isConditionalRsvp(userMessage) ||
+    (/\b(?:if|unless|provided that|as long as|depending on)\b/i.test(userMessage) &&
+      /\b(?:go|going|come|coming|attend|make it|be there)\b/i.test(userMessage))
   for (const rawSignal of (Array.isArray(result.emojis) ? result.emojis.slice(0, 12) : [])) {
     const { emojiId, confidence, quote: claim } = asObject(rawSignal)
     const quote = verbatimQuote(userMessage, claim)
@@ -43,11 +49,13 @@ export function normalizeMessageAnalysis(raw: unknown, userMessage: string, emoj
     const emoji = emojiTypes.find(e => e.id === id)
     if (!emoji || !confidenceAt(confidence, 0.67) || !quote) continue
     const slot = stateSlot(emoji.name)
+    if (conditional && slot === "attendance") continue
     const current = signals.get(slot)
     if (!current || confidence > current.confidence) signals.set(slot, { emojiTypeId: emoji.id, name: emoji.name, confidence, quote })
   }
   for (const signal of explicitMessageSignals(userMessage, emojiTypes)) {
     const slot = stateSlot(signal.name)
+    if (conditional && slot === "attendance") continue
     if (!signals.has(slot) && (signal.name !== "has_question" || signals.size === 0)) signals.set(slot, signal)
   }
   const relevance: Array<[string, number]> = []
@@ -62,6 +70,7 @@ export function normalizeMessageAnalysis(raw: unknown, userMessage: string, emoj
     relevance,
     decisionQuote: result.decisionQuote,
     collapseQuote: result.collapseQuote,
+    poll: groundedModelPoll(userMessage, result.poll),
   }
 }
 
@@ -185,7 +194,17 @@ async function applyAnalysis(message: PublicMessage, lease: string,
     }
     await tx.$executeRaw`UPDATE message_analysis_jobs SET analyzed_at = now(), must_resolve = ${important}
       WHERE message_id = ${message.id} AND lease_token = ${lease}::uuid`
-    return true
+    let pollId: number | undefined;
+    if (analysis.poll) {
+      await tx.$queryRaw`SELECT id FROM events WHERE id=${message.event_id} FOR UPDATE`;
+      if (!await findOpenQuestionPoll(tx, message.event_id, analysis.poll.question)) {
+        const poll = await writePoll({ ...analysis.poll, eventId:message.event_id, userId:message.sender_id },tx);
+        await tx.message.create({data:{eventId:message.event_id,senderId:message.sender_id,conversationId:message.conversation_id,
+          content:`[AUTO_POLL:${poll.id}] ${poll.question}` }});
+        pollId=poll.id;
+      }
+    }
+    return { pollId }
   })
 }
 
@@ -199,10 +218,13 @@ export async function runOneMessageAnalysis(deps: Dependencies = defaults) {
     message = await publicMessage(job.message_id)
     if (!message) { await settle(lease, job); return true }
     let important = job.must_resolve
+    let priorityAlreadyScheduled = false
     if (!job.analyzed_at) {
       // Repeated ordinary scheduling is idempotent; quiet-window work can continue during model outages.
-      const plannerScheduled = await deps.schedulePlanner(message.event_id, message.conversation_id, message.id, false)
+      const rsvpPriority = isRsvpReviewRelevant(message.content)
+      const plannerScheduled = await deps.schedulePlanner(message.event_id, message.conversation_id, message.id, rsvpPriority)
         .then(() => true, () => false)
+      priorityAlreadyScheduled = rsvpPriority && plannerScheduled
       stage = 'classify'
       const [emojiTypes, memory] = await Promise.all([
         prisma.emojiType.findMany({ orderBy: { id: 'asc' } }),
@@ -217,8 +239,10 @@ export async function runOneMessageAnalysis(deps: Dependencies = defaults) {
         })
       stage = 'persist'
       const analysis = normalizeMessageAnalysis(raw, message.content.slice(0, 2200), emojiTypes)
-      important = mustResolve(message.content, analysis.signals, analysis.decisionQuote)
-      if (!await applyAnalysis(message, lease, analysis, important)) return true
+      important = rsvpPriority || mustResolve(message.content, analysis.signals, analysis.decisionQuote)
+      const applied = await applyAnalysis(message, lease, analysis, important);
+      if (!applied) return true
+      if (applied.pollId !== undefined) contextBus.emit('poll_updated',{eventId:message.event_id,pollId:applied.pollId})
       contextBus.emit('context_updated', { eventId: message.event_id, userId: message.sender_id })
       if (!plannerScheduled && !important) {
         stage = 'planner'
@@ -227,7 +251,7 @@ export async function runOneMessageAnalysis(deps: Dependencies = defaults) {
     }
     stage = 'planner'
     if (!job.planner_sent_at) {
-      if (important || job.analyzed_at) await deps.schedulePlanner(message.event_id, message.conversation_id, message.id, important)
+      if ((important && !priorityAlreadyScheduled) || job.analyzed_at) await deps.schedulePlanner(message.event_id, message.conversation_id, message.id, important)
       await prisma.$executeRaw`UPDATE message_analysis_jobs SET planner_sent_at = now()
         WHERE message_id = ${message.id} AND lease_token = ${lease}::uuid`
     }

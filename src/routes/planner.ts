@@ -168,7 +168,7 @@ export async function plannerRoutes(app: FastifyInstance) {
             await prisma.$executeRaw`INSERT INTO planner_signal_overrides(event_id,user_id,slot,emoji_type_id,message_id)
               VALUES(${eventId},${source.senderId},${slot},${emojiId},${source.id})
               ON CONFLICT(event_id,user_id,slot) DO UPDATE SET emoji_type_id=EXCLUDED.emoji_type_id,
-              message_id=EXCLUDED.message_id,assigned_at=NOW()`;
+              message_id=EXCLUDED.message_id,assigned_at=NOW(),automated=false,suppressed=false`;
           } else {
             await prisma.$executeRaw`DELETE FROM planner_signal_overrides WHERE event_id=${eventId}
               AND user_id=${source.senderId} AND slot=${slot} AND emoji_type_id=${emojiId}`;

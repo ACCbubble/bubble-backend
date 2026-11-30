@@ -39,3 +39,12 @@ test('casual event replies support multiple signals without inventing attendance
     assert.deepEqual(explicitMessageSignals(message, types).map(signal => signal.name), expected, message);
   }
 });
+
+test('Agent 1 handles an unpunctuated group question and grounds model-only choices', async () => {
+  const { groundedModelPoll } = await import('./automaticPolls.js');
+  assert.deepEqual(questionPoll('should we go to mcdonalds')?.options.map(o=>o.optionText),['Yes','No']);
+  const quote='Any preference between pasta and tacos?';
+  assert.deepEqual(groundedModelPoll(quote,{quote,options:['pasta','tacos']})?.options.map(o=>o.optionText),['pasta','tacos']);
+  assert.equal(groundedModelPoll(quote,{quote,options:['pasta','sushi']}),null);
+  assert.equal(groundedModelPoll('Unrelated message',{quote,options:['pasta','tacos']}),null);
+});
