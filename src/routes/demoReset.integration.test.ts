@@ -66,7 +66,29 @@ test('one-time demo reset atomically reseeds chat and poll, preserving accounts,
     assert.equal(await prisma.polls.count({where:{event_id:emptyId}}),0);
     assert.equal(await prisma.groupMember.count({where:{groupId:group.id,userId:guest.id}}),1);
 
+    await prisma.groupMember.create({data:{groupId:group.id,userId:owner.id,role:'owner'}});
+    await prisma.groupMember.create({data:{groupId:other.id,userId:guest.id}});
+    process.env.DEMO_RESET_SECRET = 'local-repeatable-key';
+    const full = (key: string) => app.inject({method:'POST',url:'/demo/reset?mode=full',headers:{'x-demo-secret':key}});
+    assert.equal((await full('local-repeatable-key')).statusCode,401);
+    assert.equal((await full('local-once-only')).statusCode,409);
+    process.env.DEMO_RESET_ONCE_EVENT_ID = String(emptyId);
+    const clearedFully = await full('local-once-only');
+    assert.equal(clearedFully.statusCode,200,clearedFully.body);
+    const fullyReset = clearedFully.json();
+    assert.equal(fullyReset.removedMembers,2);
+    assert.equal(fullyReset.memberCount,0);
+    assert.equal(await prisma.groupMember.count({where:{groupId:group.id}}),0);
+    assert.equal(await prisma.groupMember.count({where:{groupId:other.id,userId:guest.id}}),1);
+    assert.equal(await prisma.user.count({where:{id:{in:[owner.id,guest.id]}}}),2);
+    assert.equal(await prisma.event.count({where:{id:untouched.id}}),1);
+    assert.equal((await app.inject('/demo')).json().eventId,fullyReset.eventId);
+    assert.equal(await prisma.message.count({where:{eventId:fullyReset.eventId}}),0);
+    assert.equal(await prisma.polls.count({where:{event_id:fullyReset.eventId}}),0);
+    assert.equal((await full('local-once-only')).statusCode,409);
+
   } finally {
+    delete process.env.DEMO_RESET_SECRET;
     delete process.env.DEMO_RESET_ONCE_SHA256;
     delete process.env.DEMO_RESET_ONCE_EVENT_ID;
     await app.close();

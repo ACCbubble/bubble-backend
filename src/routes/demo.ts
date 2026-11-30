@@ -109,22 +109,24 @@ export async function demoRoutes(app: FastifyInstance) {
     return { id: user.id, name: user.name, groupId: demoGroup.id, eventId: event?.id ?? null };
   });
 
-  // Production reset is scoped to the configured public Demo group. Keep its
-  // members and their existing credentials; replace only its event data.
+  // Reset only the public Demo. A full reset additionally removes group
+  // memberships, never the underlying accounts. It requires an event-bound key.
   app.post("/demo/reset", async (request, reply) => {
     const header = request.headers["x-demo-secret"];
     const supplied = typeof header === "string" ? header : "";
     const regular = process.env.DEMO_RESET_SECRET;
     const onceHash = process.env.DEMO_RESET_ONCE_SHA256 ?? "";
     const onceEventId = Number(process.env.DEMO_RESET_ONCE_EVENT_ID);
-    const empty = (request.query as { mode?: string }).mode === "empty";
+    const mode = (request.query as { mode?: string }).mode;
+    const full = mode === "full";
+    const empty = full || mode === "empty";
     const secretMatches = (sha: string) => /^[a-f0-9]{64}$/.test(sha)
       && !!supplied
       && crypto.timingSafeEqual(Buffer.from(hashToken(supplied), "hex"), Buffer.from(sha, "hex"));
     const repeatable = !!regular && secretMatches(hashToken(regular));
     const oneTime = Number.isSafeInteger(onceEventId) && onceEventId > 0 && secretMatches(onceHash);
     if (!regular && !onceHash) return reply.status(503).send({ error: "Demo reset not configured" });
-    if (!repeatable && !oneTime) return reply.status(401).send({ error: "Invalid secret" });
+    if (full ? !oneTime : !repeatable && !oneTime) return reply.status(401).send({ error: "Invalid secret" });
 
     const demoId = await getDemoGroupId();
     if (!demoId) return reply.status(404).send({ error: "Demo group not found" });
@@ -142,7 +144,7 @@ export async function demoRoutes(app: FastifyInstance) {
       const events = await tx.$queryRaw<{ id: number }[]>`
         SELECT id FROM events WHERE group_id = ${group.id}
         ORDER BY created_at, id FOR UPDATE`;
-      if (!repeatable && events[0]?.id !== onceEventId) return { alreadyReset: true } as const;
+      if ((full || !repeatable) && events[0]?.id !== onceEventId) return { alreadyReset: true } as const;
       const eventIds = events.map(e => e.id);
       const polls = await tx.polls.findMany({ where: { event_id: { in: eventIds } }, select: { id: true } });
       const pollIds = polls.map(p => p.id);
@@ -161,6 +163,12 @@ export async function demoRoutes(app: FastifyInstance) {
         location: empty ? null : "The Rev at Northgate Rooftop",
         description: empty ? null : "Final Bubble Meeting",
       } });
+      if (full) {
+        const removed = await tx.groupMember.deleteMany({ where: { groupId: group.id } });
+        const memberCount = await tx.groupMember.count({ where: { groupId: group.id } });
+        if (memberCount !== 0) throw new Error("Demo membership reset incomplete");
+        return { ok: true, groupId: group.id, eventId: event.id, removedMembers: removed.count, memberCount } as const;
+      }
       if (empty) return { ok: true, groupId: group.id, eventId: event.id } as const;
       const conversation = await tx.conversation.create({ data: { eventId: event.id } });
       const common = { eventId: event.id, senderId: group.creatorId, conversationId: conversation.id };
