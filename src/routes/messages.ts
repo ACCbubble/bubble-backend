@@ -1,3 +1,5 @@
+import { questionPoll, findOpenQuestionPoll } from "../lib/automaticPolls.js";
+import { writePoll } from "../lib/pollWorkflows.js";
 
 import { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { Prisma } from "@prisma/client";
@@ -96,7 +98,7 @@ async function enrichFeedMessages(messages: FeedMessage[], viewerUserId?: number
   return messages.map((message) => {
     const pollId = parsePollMessageId(message.content);
     const poll = pollId ? pollById.get(pollId) : null;
-    if (!poll) return message;
+    if (!poll || poll.eventId !== message.eventId) return message;
 
     return {
       ...message,
@@ -205,7 +207,7 @@ async function attachPolls(messages: TimelineMessage[], viewerUserId?: number) {
   return messages.map((message) => {
     const pollId = message.recipientId === null ? parsePollMessageId(message.content) : null;
     const poll = pollId ? pollById.get(pollId) : null;
-    if (!poll) return message;
+    if (!poll || poll.eventId !== message.eventId) return message;
 
     return {
       ...message,
@@ -250,16 +252,30 @@ export async function messageRoutes(app: FastifyInstance) {
       if (isPrivate && !await isGroupMember(event.groupId, recipientId as number)) {
         return reply.status(400).send({ error: "Private recipient is not available in this chat" });
       }
+      const draft = isPrivate ? null : questionPoll(content);
+      let pollId: number | undefined;
       const message = await createMessageWithConversation({
         eventId: event.id,
         senderId: viewer,
         content: content.trim(),
         replyToId: replyToId as number | undefined,
         recipientId: isPrivate ? recipientId as number : undefined,
-        afterCreate: isPrivate ? undefined : async (tx, id) => { await enqueueMessageAnalysis(id, tx); },
+        afterCreate: isPrivate ? undefined : async (tx, id) => {
+          await enqueueMessageAnalysis(id, tx);
+          if (draft && !await findOpenQuestionPoll(tx, event.id, draft.question)) {
+            const poll = await writePoll({ ...draft, eventId: event.id, userId: viewer }, tx);
+            const source = await tx.message.findUniqueOrThrow({ where: { id }, select: { conversationId: true } });
+            await tx.message.create({ data: {
+              eventId: event.id, senderId: viewer, conversationId: source.conversationId,
+              content: `[AUTO_POLL:${poll.id}] ${poll.question}`,
+            } });
+            pollId = poll.id;
+          }
+        },
       });
       // Private messages are delivered only by the authenticated timeline, never a public broadcast.
       if (!isPrivate) contextBus.emit("message_created", { eventId: event.id, message });
+      if (pollId !== undefined) contextBus.emit("poll_updated", { eventId: event.id, pollId });
       return message;
     } catch (error) {
       if (error instanceof ConversationError) return reply.status(400).send({ error: error.message });

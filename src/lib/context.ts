@@ -1,7 +1,7 @@
 import OpenAI from 'openai'
 
 function openAI() {
-  return new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 20_000, maxRetries: 1 })
+  return new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 20_000, maxRetries: 0 })
 }
  
 // ─── ATTRIBUTE DEFINITIONS ───────────────────────────────────────────────────
@@ -647,7 +647,7 @@ export function buildMessageAnalysisPrompt(input: MessageAnalysisInput) {
       + '"decisionQuote":string|null,"collapseQuote":string|null}.',
       'Use only supplied keys and IDs. Quotes must be verbatim excerpts from the current message, at most 100 characters.',
       'Attributes are lasting facts directly stated by the sender, not inferences from a single event plan.',
-      'Emojis are temporary states for this conversation. Put confidence in the range 0 to 1; omit uncertain guesses.',
+      'Emojis are temporary states for this conversation. Example: “I can’t make it” is not_coming, “I’ll be there” is coming, “I need a ride” is needs_ride, “Where should we go?” is has_question. Put confidence in the range 0 to 1; omit uncertain guesses. Return numeric emoji IDs, not the names.',
       'decisionQuote is direct evidence about an unresolved or revised event decision, not speculation.',
       'collapseQuote must be the whole current message and only for a standalone trivial acknowledgment with no planning relevance. Otherwise null.',
       'For viewerRelevance, include at most eight positive attribute keys likely to make this specific message useful to a viewer.',
@@ -658,9 +658,9 @@ export function buildMessageAnalysisPrompt(input: MessageAnalysisInput) {
     content: JSON.stringify({
       senderName: input.senderName.slice(0, 100),
       message: input.content.slice(0, 2200),
-      conversation: input.current.slice(0, 4200),
-      retrieved: input.retrieved.slice(0, 3).map(item => ({ conversationId: item.conversationId, text: item.text.slice(0, 1400) })),
-      attributes: ATTRIBUTE_DEFS.map(a => [a.key, a.description.slice(0, 64)]),
+      conversation: input.current.slice(0, 1500),
+      retrieved: input.retrieved.slice(0, 3).map(item => ({ conversationId: item.conversationId, text: item.text.slice(0, 500) })),
+      attributes: ATTRIBUTE_DEFS.map(a => a.key),
       emojis: input.emojiTypes.slice(0, 100).map(e => [e.id, e.name]),
     }),
   }]

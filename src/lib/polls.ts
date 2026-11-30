@@ -13,6 +13,7 @@ export interface PollRecord {
   expires_at: Date | null
   is_active: boolean | null
   allows_multiple: boolean | null
+  setup_field?: string | null
   allows_suggestions?: boolean | null
   options: PollOptionRecord[]
 }
@@ -59,6 +60,7 @@ export function formatPollState(poll: PollRecord, viewerUserId?: number | null) 
     isActive,
     isExpired,
     allowsMultiple: Boolean(poll.allows_multiple),
+    setupField: poll.setup_field ?? null,
     allowsSuggestions: Boolean(poll.allows_suggestions ?? false),
     totalVoters,
     viewerVoteOptionIds,

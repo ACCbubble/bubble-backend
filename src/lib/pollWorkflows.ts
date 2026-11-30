@@ -1,3 +1,5 @@
+import { ensureChecklist, writeChecklist } from "./eventPlanner.js";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma.js";
 import { createMessageWithConversation } from "./conversations.js";
 import { contextBus } from "./contextBroadcast.js";
@@ -26,8 +28,8 @@ function normalizeOptionValue(input: string | null | undefined) {
   return value.length > 0 ? value : null;
 }
 
-export async function createPollForEvent(input: CreateEventPollInput) {
-  const created = await prisma.polls.create({
+export async function writePoll(input: CreateEventPollInput, tx: Prisma.TransactionClient = prisma) {
+  return tx.polls.create({
     data: {
       event_id: input.eventId,
       user_id: input.userId,
@@ -54,6 +56,10 @@ export async function createPollForEvent(input: CreateEventPollInput) {
     },
   });
 
+}
+
+export async function createPollForEvent(input: CreateEventPollInput) {
+  const created = await writePoll(input);
   // Poll announcements are chat messages too, so they need a conversation ID.
   const pollMessage = await createMessageWithConversation({
     eventId: input.eventId,
@@ -110,34 +116,18 @@ export async function syncEventFieldFromPollWinner(pollId: number) {
   const optionValue = normalizeOptionValue(winner.option.option_value ?? winner.option.option_text);
   if (!optionValue) return null;
 
-  switch (poll.setup_field) {
-    case "name": {
-      return prisma.event.update({
-        where: { id: poll.event_id },
-        data: { name: optionValue },
-      });
-    }
-    case "location": {
-      return prisma.event.update({
-        where: { id: poll.event_id },
-        data: { location: optionValue },
-      });
-    }
-    case "description": {
-      return prisma.event.update({
-        where: { id: poll.event_id },
-        data: { description: optionValue },
-      });
-    }
-    case "eventTime": {
-      const parsed = new Date(optionValue);
-      if (Number.isNaN(parsed.getTime())) return null;
-      return prisma.event.update({
-        where: { id: poll.event_id },
-        data: { eventTime: parsed },
-      });
-    }
-    default:
-      return null;
-  }
+  const eventId = poll.event_id;
+  const field = poll.setup_field;
+  if (!["name", "location", "description", "eventTime"].includes(field)) return null;
+  const value = field === "eventTime" ? new Date(optionValue) : optionValue;
+  if (value instanceof Date && Number.isNaN(value.getTime())) return null;
+  return prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM events WHERE id=${eventId} FOR UPDATE`;
+    const key = field === "eventTime" ? "time" : field === "name" ? "activity" : field;
+    await ensureChecklist(eventId, tx);
+    await writeChecklist(tx, eventId, {
+      key, status: "resolved", value: value instanceof Date ? value.toISOString() : value, evidenceMessageId: null,
+    }, key === "location" ? "Location" : key === "description" ? "Description" : undefined);
+    return tx.event.update({ where: { id: eventId }, data: { [field]: value } });
+  });
 }

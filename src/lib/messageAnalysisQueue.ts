@@ -1,3 +1,4 @@
+import OpenAI from 'openai'
 import { randomUUID } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
 import { prisma } from './prisma.js'
@@ -5,7 +6,7 @@ import { contextBus } from './contextBroadcast.js'
 import { ATTRIBUTE_DEFS, classifyMessageForAnalysis, type MessageAnalysisInput } from './context.js'
 import { retrieveConversationContext } from './conversationMemory.js'
 import { schedulePlannerForMessage } from './eventPlanner.js'
-import { acknowledgmentSummary, mustResolve, stateSlot, verbatimQuote, type Signal } from './messageSignals.js'
+import { acknowledgmentSummary, explicitMessageSignals, mustResolve, stateSlot, verbatimQuote, type Signal } from './messageSignals.js'
 
 const MAX_ATTEMPTS = 5
 const ATTRIBUTE_DEFAULTS = new Map(ATTRIBUTE_DEFS.map(attribute => [attribute.key, attribute.defaultScore]))
@@ -38,11 +39,16 @@ export function normalizeMessageAnalysis(raw: unknown, userMessage: string, emoj
   for (const rawSignal of (Array.isArray(result.emojis) ? result.emojis.slice(0, 12) : [])) {
     const { emojiId, confidence, quote: claim } = asObject(rawSignal)
     const quote = verbatimQuote(userMessage, claim)
-    const emoji = emojiTypes.find(e => e.id === emojiId)
+    const id = typeof emojiId === 'string' && /^\d+$/.test(emojiId) ? Number(emojiId) : emojiId
+    const emoji = emojiTypes.find(e => e.id === id)
     if (!emoji || !confidenceAt(confidence, 0.67) || !quote) continue
     const slot = stateSlot(emoji.name)
     const current = signals.get(slot)
     if (!current || confidence > current.confidence) signals.set(slot, { emojiTypeId: emoji.id, name: emoji.name, confidence, quote })
+  }
+  for (const signal of explicitMessageSignals(userMessage, emojiTypes)) {
+    const slot = stateSlot(signal.name)
+    if (!signals.has(slot) && (signal.name !== "has_question" || signals.size === 0)) signals.set(slot, signal)
   }
   const relevance: Array<[string, number]> = []
   for (const [key, score] of Object.entries(asObject(result.viewerRelevance))) {
@@ -188,33 +194,52 @@ export async function runOneMessageAnalysis(deps: Dependencies = defaults) {
   const job = await nextJob(lease)
   if (!job) return false
   let message: PublicMessage | undefined
+  let stage = 'load'
   try {
     message = await publicMessage(job.message_id)
     if (!message) { await settle(lease, job); return true }
     let important = job.must_resolve
     if (!job.analyzed_at) {
       // Repeated ordinary scheduling is idempotent; quiet-window work can continue during model outages.
-      await deps.schedulePlanner(message.event_id, message.conversation_id, message.id, false)
+      const plannerScheduled = await deps.schedulePlanner(message.event_id, message.conversation_id, message.id, false)
+        .then(() => true, () => false)
+      stage = 'classify'
       const [emojiTypes, memory] = await Promise.all([
         prisma.emojiType.findMany({ orderBy: { id: 'asc' } }),
         deps.memory({ conversationId: message.conversation_id, eventId: message.event_id, query: message.content.slice(0, 2200) })
           .catch(() => ({ current: '', retrieved: [] })),
       ])
       const raw = await deps.classify({ content: message.content, senderName: message.sender_name, emojiTypes, ...memory })
+        .catch(error => {
+          if (!explicitMessageSignals(message!.content, emojiTypes).length) throw error
+          console.warn('[message-analysis] explicit signal fallback', { status: error instanceof OpenAI.APIError ? error.status : undefined })
+          return {}
+        })
+      stage = 'persist'
       const analysis = normalizeMessageAnalysis(raw, message.content.slice(0, 2200), emojiTypes)
       important = mustResolve(message.content, analysis.signals, analysis.decisionQuote)
       if (!await applyAnalysis(message, lease, analysis, important)) return true
       contextBus.emit('context_updated', { eventId: message.event_id, userId: message.sender_id })
+      if (!plannerScheduled && !important) {
+        stage = 'planner'
+        await deps.schedulePlanner(message.event_id, message.conversation_id, message.id, false)
+      }
     }
+    stage = 'planner'
     if (!job.planner_sent_at) {
       if (important || job.analyzed_at) await deps.schedulePlanner(message.event_id, message.conversation_id, message.id, important)
       await prisma.$executeRaw`UPDATE message_analysis_jobs SET planner_sent_at = now()
         WHERE message_id = ${message.id} AND lease_token = ${lease}::uuid`
     }
     await settle(lease, job)
-  } catch {
+  } catch (error) {
     // Avoid leaking chat, model output, credentials or full database errors to shared logs.
-    console.warn('[message-analysis] retry or terminal failure', { id: job.message_id, attempt: job.attempt })
+    console.warn('[message-analysis] retry or terminal failure', {
+      id: job.message_id, attempt: job.attempt, stage,
+      status: error instanceof OpenAI.APIError ? error.status : undefined,
+      code: error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' && /^P\d{4}$/.test(error.code)
+        ? error.code : undefined,
+    })
     // A model outage should not make the planner permanently miss normal activity.
     if (message && job.attempt >= MAX_ATTEMPTS && !job.planner_sent_at) {
       await deps.schedulePlanner(message.event_id, message.conversation_id, message.id, false).catch(() => {})

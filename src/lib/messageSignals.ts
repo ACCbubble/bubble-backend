@@ -45,3 +45,34 @@ export function viewerSignalWeight(emoji: string, attributes: ReadonlyMap<string
   if (emoji === 'offering_ride' && (now.has('needs_ride') || (attributes.get('needs_ride') ?? 0.5) > 0.75)) return 1.25
   return 1
 }
+
+// Keep unambiguous, useful planning signals available even when the model is throttled.
+export function explicitMessageSignals(content: string, emojiTypes: ReadonlyArray<{ id: number; name: string }>): Signal[] {
+  const text = content.trim().replace(/[’‘]/gu, "'");
+  const cases: Array<[string, RegExp]> = [
+    ['not_coming', /^(?:sorry[, ]+)?(?:I (?:can'?t|cannot|won't) (?:make it|come|attend|be there)|I(?:'m| am) not coming)\b/i],
+    ['maybe', /^(?:I might (?:come|make it|be there)|(?:I(?:'m| am) )?not sure (?:if I|I can))\b/i],
+    ['coming_late', /^(?:I(?:'ll| will) (?:be|arrive) late|(?:I(?:'m| am) )?running late)\b/i],
+    ['coming', /^(?:I(?:'ll| will) be there|I(?:'m| am) (?:in(?=[.!]?$)|coming)|count me in)\b/i],
+    ['needs_ride', /^(?:I need a (?:ride|lift)|can (?:someone|anyone) give me a ride)\b/i],
+    ['offering_ride', /^I can (?:give (?:you|people|someone|anyone) a ride|drive (?:you|people|anyone|everyone))\b/i],
+    ['bringing_food', /^I(?:'ll| will| can) bring (?:some )?(?:food|snacks|pizza|tacos|chips|sandwiches)\b/i],
+    ['bringing_drinks', /^I(?:'ll| will| can) bring (?:some )?(?:drinks|water|soda|juice)\b/i],
+    ['excited', /^(?:I(?:'m| am) (?:so )?excited|can'?t wait)\b/i],
+  ];
+  if (text.length <= 180 && !/\b(?:unless|if|maybe|not sure|but)\b/i.test(text)) {
+    for (const [name, pattern] of cases) {
+      const match = text.match(pattern);
+      const emoji = emojiTypes.find(type => type.name === name);
+      if (match && emoji && !text.endsWith('?')) {
+        return [{ name, emojiTypeId: emoji.id, confidence: 0.84, quote: content.trim().slice(0, match[0].length) }];
+      }
+    }
+  }
+  const question = content.trim().match(/(?:^|[.!]\s+)([^.!?\n]{4,99}\?)\s*$/u)?.[1];
+  const questionEmoji = emojiTypes.find(type => type.name === 'has_question');
+  if (question && questionEmoji && /^(?:where|when|what|which|should|can|could|are|do)\b/i.test(question)) {
+    return [{ name: questionEmoji.name, emojiTypeId: questionEmoji.id, confidence: 0.83, quote: question }];
+  }
+  return [];
+}
