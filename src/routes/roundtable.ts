@@ -2,14 +2,14 @@ import { Prisma } from '@prisma/client'
 import type { FastifyInstance } from 'fastify'
 import { prisma } from '../lib/prisma.js'
 import { getDemoGroupId, getOptionalViewer, isGroupMember } from '../lib/chatAccess.js'
-import { viewerSignalWeight } from '../lib/messageSignals.js'
+import { explicitMessageSignals, stateSlot, viewerSignalWeight } from '../lib/messageSignals.js'
 
 const HALF_LIFE_HOURS = 24
 const MAX_EMOJIS = 4
 
 type Evidence = {
   user_id: number; emoji_type_id: number; name: string; confidence: number
-  display_quote: string; created_at: Date; slot: string
+  display_quote: string; created_at: Date; slot: string; message_id: number; overridden: boolean
 }
 
 function recencyWeight(createdAt: Date) {
@@ -48,7 +48,7 @@ export async function roundtableRoutes(app: FastifyInstance) {
       SELECT 1 FROM message_presentation p WHERE p.event_id = m.event_id AND p.message_id = m.id
         AND p.viewer_id = ${memberViewer} AND p.hidden
     )`
-    const [members, evidence, profile, promotedMessages] = await Promise.all([
+    const [members, stored, profile, promotedMessages, recent, types] = await Promise.all([
       prisma.groupMember.findMany({ where: { groupId: gid }, include: { user: { select: { id: true, name: true } } } }),
       prisma.$queryRaw<Evidence[]>`
         WITH current_state AS (
@@ -81,7 +81,7 @@ export async function roundtableRoutes(app: FastifyInstance) {
           JOIN emoji_types t ON t.id=o.emoji_type_id
           WHERE ${scope} AND m.recipient_id IS NULL ${visible}
         )
-        SELECT DISTINCT ON (user_id, slot) user_id, emoji_type_id, name, confidence, display_quote, created_at, slot
+        SELECT DISTINCT ON (user_id, slot) user_id, emoji_type_id, name, confidence, display_quote, created_at, slot, message_id, overridden
         FROM current_state ORDER BY user_id, slot, overridden DESC, created_at DESC, message_id DESC, confidence DESC`,
       memberViewer === undefined
         ? Promise.resolve([])
@@ -94,7 +94,37 @@ export async function roundtableRoutes(app: FastifyInstance) {
         JOIN users u ON u.id = m.sender_id
         WHERE ${scope} AND ps.promoted AND m.recipient_id IS NULL ${visible}
         ORDER BY m.created_at DESC, m.id DESC LIMIT 8`,
+      // Recover explicit signals on read, even when the provider rejected the message
+      // before any emoji was stored. Limit work and apply the same visibility filters.
+      prisma.$queryRaw<{id: number; sender_id: number; created_at: Date; content: string}[]>`
+        SELECT id, sender_id, created_at, content FROM (
+          SELECT m.id, m.sender_id, m.created_at, left(m.content, 101) AS content,
+            row_number() OVER (PARTITION BY m.sender_id ORDER BY m.created_at DESC, m.id DESC) AS sequence
+          FROM messages m JOIN events e ON e.id = m.event_id
+          WHERE ${scope} AND m.recipient_id IS NULL AND m.content NOT LIKE '[AUTO_POLL:%'
+            AND char_length(m.content) <= 101 ${visible}
+        ) AS recent_signals WHERE sequence <= 40
+        ORDER BY created_at DESC, id DESC LIMIT 600`,
+      prisma.emojiType.findMany({ select: { id: true, name: true } }),
     ])
+    const best = new Map(stored.map(row => [`${row.user_id}:${row.slot}`, row]));
+    for (const message of recent) {
+      for (const signal of explicitMessageSignals(message.content, types)) {
+        const slot = stateSlot(signal.name);
+        const key = `${message.sender_id}:${slot}`;
+        const previous = best.get(key);
+        if (previous?.overridden || (previous && (
+          previous.created_at > message.created_at ||
+          (previous.created_at.getTime() === message.created_at.getTime() && previous.message_id >= message.id)
+        ))) continue;
+        best.set(key, {
+          user_id: message.sender_id, emoji_type_id: signal.emojiTypeId, name: signal.name,
+          confidence: signal.confidence, display_quote: signal.quote, created_at: message.created_at,
+          slot, message_id: message.id, overridden: false,
+        });
+      }
+    }
+    const evidence = [...best.values()];
     const attrs = new Map(profile.map(a => [a.key, a.score]))
     const now = new Set(evidence.filter(r => r.user_id === memberViewer && recencyWeight(r.created_at) > 0.5).map(r => r.name))
     const grouped = new Map<number, Evidence[]>()
@@ -115,12 +145,13 @@ export async function roundtableRoutes(app: FastifyInstance) {
             emojiId: row.emoji_type_id,
             score: Math.min(0.99, row.confidence * freshness),
             rank: row.confidence * freshness * relevance,
+            attendance: row.slot === 'attendance',
             visible: relevance >= 0.5 || member.user.id === memberViewer,
             topQuotes: row.display_quote ? [row.display_quote] : [],
           }
         })
         .filter(r => r.visible && r.score > 0.05)
-        .sort((a, b) => b.rank - a.rank)
+        .sort((a, b) => Number(b.attendance) - Number(a.attendance) || b.rank - a.rank)
         .slice(0, MAX_EMOJIS)
         .map(({ emojiId, score, topQuotes }) => ({ emojiId, score, topQuotes })),
     })) }
