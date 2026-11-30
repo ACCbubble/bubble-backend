@@ -1,3 +1,4 @@
+import { createMessageWithConversation } from "../src/lib/conversations.js";
 import bcrypt from "bcrypt";
 import { PrismaClient } from "@prisma/client";
 import { analyzeEventSetup, ATTRIBUTE_DEFS } from "../src/lib/context.js";
@@ -55,9 +56,7 @@ async function main() {
   console.log(`Created event: id=${event.id}`);
 
   // 6. Post the initial message
-  const message = await prisma.message.create({
-    data: { eventId: event.id, senderId: colin.id, content: initialMessage },
-  });
+  const message = await createMessageWithConversation({ eventId: event.id, senderId: colin.id, content: initialMessage });
 
   // 7. Mark Colin as "coming" (Event Suggester)
   const comingEmoji = await prisma.emojiType.findUnique({ where: { name: "coming" } });

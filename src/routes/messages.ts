@@ -180,7 +180,7 @@ async function fetchTimelineMessagesByEvent(eventId: number) {
   return prisma.message.findMany({
     where: { eventId },
     orderBy: { createdAt: "asc" },
-    include: { sender: true },
+    include: { sender: { select: { id: true, name: true } } },
   });
 }
 
@@ -188,7 +188,7 @@ async function fetchTimelineMessagesByGroup(groupId: number) {
   return prisma.message.findMany({
     where: { event: { groupId } },
     orderBy: { createdAt: "asc" },
-    include: { sender: true },
+    include: { sender: { select: { id: true, name: true } } },
   });
 }
 
@@ -245,6 +245,15 @@ export async function messageRoutes(app: FastifyInstance) {
       });
     }
 
+    // Keep ordinary sends backward-compatible. Replies are a new authenticated write.
+    if (replyToId !== undefined) {
+      await app.authenticate(request, reply);
+      if (reply.sent) return;
+      if (request.user.userId !== senderId) {
+        return reply.status(403).send({ error: "Sender does not match the signed-in user" });
+      }
+    }
+
     try {
       const event = hasEventId
         ? await getEventById(resolvedEventId as number)
@@ -254,6 +263,16 @@ export async function messageRoutes(app: FastifyInstance) {
         return reply.status(404).send({
           error: "No event found for the provided scope",
         });
+      }
+
+      if (replyToId !== undefined) {
+        const membership = await prisma.groupMember.findUnique({
+          where: { userId_groupId: { userId: request.user.userId, groupId: event.groupId } },
+          select: { userId: true },
+        });
+        if (!membership || (hasGroupId && resolvedGroupId !== event.groupId)) {
+          return reply.status(403).send({ error: "You are not a member of this chat" });
+        }
       }
 
       // Assign a conversation and save the message in one transaction.

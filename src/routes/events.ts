@@ -1,3 +1,4 @@
+import { createMessageWithConversation } from "../lib/conversations.js";
 import { FastifyInstance } from "fastify";
 import { prisma } from "../lib/prisma.js";
 import { analyzeEventSetup, processMessageContext } from "../lib/context.js";
@@ -80,9 +81,8 @@ export async function eventRoutes(app: FastifyInstance) {
 
         // Create the initial message and mark the creator as "coming"
         if (msgTrimmed) {
-          const message = await prisma.message.create({
-            data: { eventId: event.id, senderId: creatorId, content: msgTrimmed },
-            include: { sender: { select: { id: true, name: true } } },
+          const message = await createMessageWithConversation({
+            eventId: event.id, senderId: creatorId, content: msgTrimmed,
           });
           contextBus.emit("message_created", { eventId: event.id, message });
           processMessageContext(message.id, creatorId, event.id, msgTrimmed).catch(() => {});
