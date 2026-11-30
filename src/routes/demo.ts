@@ -1,3 +1,4 @@
+import { createMessageWithConversation } from "../lib/conversations.js";
 import { FastifyInstance } from "fastify";
 import bcrypt from "bcrypt";
 import crypto from "crypto";
@@ -166,8 +167,8 @@ export async function demoRoutes(app: FastifyInstance) {
       },
     });
 
-    const message = await prisma.message.create({
-      data: { eventId: event.id, senderId: colinUser.id, content: initialMessage },
+    const message = await createMessageWithConversation({
+      eventId: event.id, senderId: colinUser.id, content: initialMessage,
     });
 
     const comingEmoji = await prisma.emojiType.findUnique({ where: { name: "coming" } });

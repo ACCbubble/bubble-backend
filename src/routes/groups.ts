@@ -1,3 +1,4 @@
+import { createMessageWithConversation } from "../lib/conversations.js";
 import { FastifyInstance } from "fastify";
 import { prisma } from "../lib/prisma.js";
 import { addUserToGroup } from "./groupMembers.js";
@@ -55,12 +56,8 @@ export async function groupRoutes(app: FastifyInstance) {
         });
 
         if (trimmedInitialMessage) {
-          await prisma.message.create({
-            data: {
-              eventId: event.id,
-              senderId: creatorId,
-              content: trimmedInitialMessage,
-            },
+          await createMessageWithConversation({
+            eventId: event.id, senderId: creatorId, content: trimmedInitialMessage,
           });
         }
 
