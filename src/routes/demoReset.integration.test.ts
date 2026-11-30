@@ -50,6 +50,22 @@ test('one-time demo reset atomically reseeds chat and poll, preserving accounts,
     assert.equal(restored.setup_field,'eventTime');
     assert.equal(await prisma.message.count({where:{eventId:outcome.eventId}}),2);
     assert.equal(await prisma.conversation.count({where:{eventId:outcome.eventId}}),1);
+    process.env.DEMO_RESET_ONCE_EVENT_ID = String(outcome.eventId);
+    assert.equal((await app.inject({ method:'POST', url:'/demo/reset?mode=empty' })).statusCode,401);
+    const cleared = await app.inject({ method:'POST', url:'/demo/reset?mode=empty',
+      headers:{'x-demo-secret':'local-once-only'} });
+    assert.equal(cleared.statusCode,200,cleared.body);
+    const emptyId = cleared.json().eventId;
+    assert.equal((await app.inject('/demo')).json().eventId,emptyId);
+    const empty = await prisma.event.findUniqueOrThrow({where:{id:emptyId}});
+    assert.equal(empty.name,'Demo');
+    assert.equal(empty.description,null);
+    assert.equal(empty.location,null);
+    assert.equal(empty.eventTime,null);
+    assert.equal(await prisma.message.count({where:{eventId:emptyId}}),0);
+    assert.equal(await prisma.polls.count({where:{event_id:emptyId}}),0);
+    assert.equal(await prisma.groupMember.count({where:{groupId:group.id,userId:guest.id}}),1);
+
   } finally {
     delete process.env.DEMO_RESET_ONCE_SHA256;
     delete process.env.DEMO_RESET_ONCE_EVENT_ID;
