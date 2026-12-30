@@ -82,3 +82,35 @@ test('invalid scopes and conversations with no public transcript return no conte
   assert.deepEqual(await retrieve({ eventId: -1, conversationId: 123, query: 'room' }), { current: '', retrieved: [] })
   assert.equal(calls.length, 0)
 })
+
+test('expands weak full windows without increasing the embedding request budget', async () => {
+  const recent = [row(101, 'where is the telescope'), ...Array.from({ length: 20 }, (_, i) => row(100 - i, 'dinner menu'))]
+  const { store, calls } = fixture(recent)
+  const loads: number[] = []
+  store.load = async (eventId, conversationId, limit = 20) => {
+    assert.equal(eventId, 87)
+    assert.equal(conversationId, 101)
+    loads.push(limit)
+    return limit > 20 ? [...recent, row(12, 'telescope is at the observatory')] : recent
+  }
+  const retrieve = buildConversationRetriever(store, async texts => {
+    calls.push(texts)
+    return texts.map(text => text.includes('telescope') ? [1, 0] : [0, 1])
+  })
+  const result = await retrieve({ eventId: 87, conversationId: 101, query: 'telescope' })
+  assert.deepEqual(loads, [20, 60])
+  assert.deepEqual(result.retrieved.map(r => r.conversationId), [12])
+  assert.equal(calls.length, 1)
+  assert.ok(calls[0].length <= 5)
+})
+
+test('does not expand a full window with a strong lexical match', async () => {
+  const rows = [row(101, 'telescope'), row(100, 'telescope'), ...Array.from({ length: 19 }, (_, i) => row(99 - i, 'dinner menu'))]
+  const { store } = fixture(rows)
+  const loads: number[] = []
+  store.load = async (_eventId, _conversationId, limit = 20) => { loads.push(limit); return rows }
+  const retrieve = buildConversationRetriever(store)
+  const result = await retrieve({ eventId: 87, conversationId: 101, query: 'telescope' })
+  assert.deepEqual(loads, [20])
+  assert.equal(result.retrieved[0].conversationId, 100)
+})

@@ -5,6 +5,9 @@ import { prisma } from './prisma.js'
 
 const TOP_K = 3
 const MAX_CANDIDATES = 20
+const EXPANDED_CANDIDATES = 60
+// A retrieval heuristic, not a calibrated probability.
+const EXPANSION_THRESHOLD = 0.6
 const MAX_MESSAGES = 12
 const MAX_MESSAGE_CHARS = 420
 const CURRENT_CHARS = 3000
@@ -20,7 +23,7 @@ type CacheRow = { conversation_id: number; model: string; content_hash: string; 
 type Context = { current: string; retrieved: Array<{ conversationId: number; text: string }> }
 type Embed = (input: string[]) => Promise<number[][]>
 type Store = {
-  load: (eventId: number, conversationId: number) => Promise<MessageRow[]>
+  load: (eventId: number, conversationId: number, candidateLimit?: number) => Promise<MessageRow[]>
   read: (ids: number[]) => Promise<CacheRow[]>
   write: (candidate: Candidate, model: string, vector: number[]) => Promise<void>
 }
@@ -28,7 +31,7 @@ type Store = {
 const empty = (): Context => ({ current: '', retrieved: [] })
 
 const postgresStore: Store = {
-  async load(eventId, conversationId) {
+  async load(eventId, conversationId, candidateLimit = MAX_CANDIDATES) {
     // The current conversation and each candidate are independently bounded.
     // Both sides of the join must match the event. Private messages can never
     // enter the transcript, embed inputs, ranking, or the cache fingerprint.
@@ -45,7 +48,7 @@ const postgresStore: Store = {
                        WHERE m.conversation_id = c.id AND m.event_id = ${eventId}
                          AND m.recipient_id IS NULL)
          ORDER BY c.id DESC
-         LIMIT ${MAX_CANDIDATES})
+         LIMIT ${candidateLimit})
       )
       SELECT c.id AS conversation_id, m.id AS message_id, m.sender_id,
              LEFT(m.content, ${MAX_MESSAGE_CHARS}::integer) AS content
@@ -182,7 +185,7 @@ export function buildConversationRetriever(store: Store, embed?: Embed, model = 
     if (!Number.isSafeInteger(conversationId) || conversationId <= 0 ||
         !Number.isSafeInteger(eventId) || eventId <= 0 || typeof query !== 'string') return empty()
     let conversations: Candidate[]
-    try { conversations = makeCandidates(await store.load(eventId, conversationId), conversationId) } catch { return empty() }
+    try { conversations = makeCandidates(await store.load(eventId, conversationId, MAX_CANDIDATES), conversationId) } catch { return empty() }
     const current = conversations.find(c => c.conversationId === conversationId)
     // No public current transcript means the scope is invalid, empty or private-only.
     if (!current) return empty()
@@ -208,17 +211,42 @@ export function buildConversationRetriever(store: Store, embed?: Embed, model = 
     const [queryVector, ...filled] = embed ? await vectorize(refresh, search) : []
     refresh.forEach((c, i) => { if (filled[i]) vectors.set(c.conversationId, filled[i]!) })
 
-    const retrieved = others
+    const rank = (candidates: Candidate[]) => candidates
       .map(c => ({
         ...c,
         semantic: cosine(queryVector, vectors.get(c.conversationId)),
         lexical: lexicalScore(queryTerms, c.text),
       }))
       .filter(c => c.semantic >= 0.35 || c.lexical >= 1 / 3)
-      .sort((a, b) => Math.max(b.semantic, 0.8 * b.lexical) - Math.max(a.semantic, 0.8 * a.lexical) ||
-        b.conversationId - a.conversationId)
-      .slice(0, TOP_K)
-      .map(({ conversationId, text }) => ({ conversationId, text }))
+      .map(c => ({ ...c, relevance: Math.max(c.semantic, 0.8 * c.lexical) }))
+      .sort((a, b) => b.relevance - a.relevance || b.conversationId - a.conversationId)
+
+    let ranked = rank(others)
+    // Expand only if the recent window is full and its best evidence is weak.
+    // Older transcripts reuse valid cached vectors or lexical scoring; the
+    // expansion never spends a second external embedding batch.
+    if (others.length >= MAX_CANDIDATES && (ranked[0]?.relevance ?? 0) < EXPANSION_THRESHOLD) {
+      try {
+        const known = new Set(conversations.map(c => c.conversationId))
+        const expanded = makeCandidates(await store.load(eventId, conversationId, EXPANDED_CANDIDATES), conversationId)
+          .filter(c => !known.has(c.conversationId))
+        if (embed && expanded.length) {
+          try {
+            const cache = new Map((await store.read(expanded.map(c => c.conversationId)))
+              .map(row => [row.conversation_id, row]))
+            for (const c of expanded) {
+              const hit = cache.get(c.conversationId)
+              if (hit?.model === model && hit.content_hash === c.hash && goodVector(hit.vector)) {
+                vectors.set(c.conversationId, hit.vector)
+              }
+            }
+          } catch { /* lexical ranking remains available */ }
+        }
+        ranked = rank([...others, ...expanded])
+      } catch { /* retain the initial results */ }
+    }
+
+    const retrieved = ranked.slice(0, TOP_K).map(({ conversationId, text }) => ({ conversationId, text }))
     return { current: current.fullText ?? current.text, retrieved }
   }
 }

@@ -6,7 +6,7 @@ The Fastify API for Bubble's group chats, event planning and AI-assisted convers
 
 - Group membership, event chat and private replies
 - Polls, voting, attendance and an evidence-backed event checklist
-- Event-scoped retrieval with cached embeddings and keyword ranking
+- Event-scoped retrieval with cached embeddings, keyword ranking and bounded history expansion
 - PostgreSQL persistence, Prisma migrations and WebSocket updates
 - JWT authentication with httpOnly cookies and refresh-token rotation
 
