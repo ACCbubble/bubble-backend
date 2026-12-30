@@ -226,6 +226,10 @@ export async function messageRoutes(app: FastifyInstance) {
     if (!body || typeof body !== "object") return reply.status(400).send({ error: "Invalid message" });
     const { eventId, groupId, senderId, content, replyToId, recipientId } = body;
     const viewer = request.user.userId;
+    if (request.user.guest) {
+      const sent = await prisma.message.count({ where: { senderId: viewer } });
+      if (sent >= 80) return reply.status(429).send({ error: "This temporary demo has reached its message limit." });
+    }
     if (senderId !== undefined && senderId !== viewer) {
       return reply.status(403).send({ error: "Sender does not match the signed-in user" });
     }

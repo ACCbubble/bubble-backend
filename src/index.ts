@@ -19,6 +19,7 @@ import { EMOJI_TYPE_SEEDS } from "./lib/context.js";
 import { contextBus } from "./lib/contextBroadcast.js";
 import { pollRoutes } from "./routes/polls.js";
 import { demoRoutes } from "./routes/demo.js";
+import { guestRoutes } from "./routes/guest.js";
 import { plannerRoutes } from "./routes/planner.js";
 import { startEventPlanner } from "./lib/eventPlanner.js";
 import { startMessageAnalysisWorker } from "./lib/messageAnalysisQueue.js";
@@ -73,6 +74,7 @@ await app.register(messageRoutes);
 await app.register(roundtableRoutes);
 await app.register(pollRoutes);
 await app.register(demoRoutes);
+await app.register(guestRoutes);
 await app.register(plannerRoutes);
 
 const stopPlanner = startEventPlanner(app.log);

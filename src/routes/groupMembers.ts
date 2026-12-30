@@ -1,5 +1,6 @@
 import { FastifyInstance } from "fastify";
 import { prisma } from "../lib/prisma.js";
+import { isGuestPhone } from "../lib/guestAccount.js";
 
 export async function addUserToGroup(
   userId: number,
@@ -28,6 +29,8 @@ export async function groupMemberRoutes(app: FastifyInstance) {
       || (body.role !== undefined && body.role !== "member")) {
       return reply.status(400).send({ error: "Valid group and member required" });
     }
+    const target = await prisma.user.findUnique({ where: { id: body.userId }, select: { phone: true } });
+    if (request.user.guest || !target || isGuestPhone(target.phone)) return reply.status(403).send({ error: "Guest groups cannot invite people." });
     const actor = await prisma.groupMember.findUnique({
       where: { userId_groupId: { userId: request.user.userId, groupId } },
       select: { role: true },
