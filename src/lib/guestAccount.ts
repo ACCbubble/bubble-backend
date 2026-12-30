@@ -8,7 +8,10 @@ export const GUEST_TTL_MS = 4 * 60 * 60 * 1000;
 export const GUEST_PHONE_PREFIX = "guest:";
 export const isGuestPhone = (phone: string | undefined) => !!phone?.startsWith(GUEST_PHONE_PREFIX);
 
-export async function createGuestChat() {
+export async function createGuestChat(timezone = "America/Chicago") {
+  // The visitor sees noon and 1 PM in their own time zone, even across DST.
+  try { timezone = new Intl.DateTimeFormat("en-US", { timeZone: timezone }).resolvedOptions().timeZone; }
+  catch { timezone = "America/Chicago"; }
   const key = crypto.randomUUID();
   return prisma.$transaction(async tx => {
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(93704126)::text`;
@@ -51,8 +54,14 @@ export async function createGuestChat() {
     const common = { eventId: event.id, conversationId: conversation.id };
     const opening = await tx.message.create({ data: { ...common, senderId: colin.id, content: "Let's have a picnic by the lake on Saturday! I'll bring snacks, and I'm definitely coming." } });
     const offer = await tx.message.create({ data: { ...common, senderId: andy.id, content: "I'm in! I can bring drinks and give someone a ride.", replyToId: opening.id } });
-    await tx.message.create({ data: { ...common, senderId: colin.id, content: "Noon or 1 PM works for me. Let's vote on a time." } });
-    const poll = await writePoll({ eventId: event.id, userId: colin.id, question: "What time should we meet?", options: [{ optionText: "12:00 PM" }, { optionText: "1:00 PM" }] }, tx);
+    await tx.message.create({ data: { ...common, senderId: colin.id, content: "Let's vote on a time for Saturday." } });
+    const [times] = await tx.$queryRaw<{ noon: Date; one: Date }[]>`
+      WITH local_day AS (SELECT (now() AT TIME ZONE ${timezone})::date AS day),
+      saturday AS (SELECT day + ((12 - extract(dow FROM day)::int) % 7 + 1) AS day FROM local_day)
+      SELECT (day + time '12:00') AT TIME ZONE ${timezone} AS noon,
+             (day + time '13:00') AT TIME ZONE ${timezone} AS one FROM saturday`;
+    const poll = await writePoll({ eventId: event.id, userId: colin.id, question: "What time should we meet?", setupField: "eventTime",
+      options: [times.noon, times.one].map(time => ({ optionText: time.toISOString(), optionValue: time.toISOString() })) }, tx);
     await tx.votes.createMany({ data: [{ user_id: colin.id, poll_id: poll.id, option_id: poll.options[0].id }, { user_id: andy.id, poll_id: poll.id, option_id: poll.options[1].id }] });
     await tx.message.create({ data: { ...common, senderId: colin.id, content: `[AUTO_POLL:${poll.id}] ${poll.question}` } });
     const badges = await tx.emojiType.findMany({ where: { name: { in: ["coming", "bringing_food", "bringing_drinks", "offering_ride"] } } });
