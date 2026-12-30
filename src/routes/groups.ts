@@ -4,6 +4,7 @@ import { createMessageWithConversation } from "../lib/conversations.js";
 import { FastifyInstance } from "fastify";
 import { prisma } from "../lib/prisma.js";
 import { addUserToGroup } from "./groupMembers.js";
+import { isGuestPhone } from "../lib/guestAccount.js";
 import { analyzeEventSetup } from "../lib/context.js";
 import { enqueueMessageAnalysis } from "../lib/messageAnalysisQueue.js";
 
@@ -31,6 +32,7 @@ export async function groupRoutes(app: FastifyInstance) {
     async (request, reply) => {
       const { name, initialMessage } = request.body as { name: string; initialMessage?: string };
       const creatorId = request.user.userId;
+      if (request.user.guest) return reply.status(403).send({ error: "The temporary demo already has a group." });
       const trimmedName = name?.trim();
       const trimmedInitialMessage = initialMessage?.trim() ?? "";
       if (trimmedInitialMessage.startsWith("[AUTO_POLL:")) return reply.status(400).send({ error: "Use ordinary text for the opening message" });
@@ -155,6 +157,7 @@ export async function groupRoutes(app: FastifyInstance) {
       const groupId = Number((request.params as { id: string }).id);
       const { phone } = request.body as { phone: string };
       const requesterId = request.user.userId;
+      if (request.user.guest || isGuestPhone(phone)) return reply.status(403).send({ error: "Guest groups cannot invite people." });
 
       const requesterMembership = await prisma.groupMember.findUnique({
         where: { userId_groupId: { userId: requesterId, groupId } },

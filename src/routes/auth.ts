@@ -4,6 +4,7 @@ import crypto from "crypto";
 import { prisma } from "../lib/prisma.js";
 import { revokeJti } from "../lib/tokenRevocation.js";
 import { ATTRIBUTE_DEFS } from "../lib/context.js";
+import { isGuestPhone } from "../lib/guestAccount.js";
 
 const SALT_ROUNDS = 12;
 const ACCESS_TOKEN_TTL = "15m";
@@ -30,7 +31,7 @@ export async function authRoutes(app: FastifyInstance) {
       password: string;
     };
 
-    if (!name || !phone || !password) {
+    if (!name || !phone || !password || isGuestPhone(phone)) {
       return reply
         .status(400)
         .send({ error: "name, phone, and password are required" });
@@ -65,6 +66,7 @@ export async function authRoutes(app: FastifyInstance) {
       password: string;
     };
 
+    if (isGuestPhone(phone)) return reply.status(401).send({ error: "Invalid credentials" });
     const user = await prisma.user.findUnique({ where: { phone } });
     // Compare even on missing user to prevent timing attacks
     const hash = user?.passwordHash ?? "$2b$12$invalidhashpaddingtomatch";
@@ -121,7 +123,7 @@ export async function authRoutes(app: FastifyInstance) {
       include: { user: true },
     });
 
-    if (!stored) {
+    if (!stored || isGuestPhone(stored.user.phone)) {
       return reply
         .status(401)
         .send({ error: "Invalid or expired refresh token" });
@@ -168,8 +170,8 @@ export async function authRoutes(app: FastifyInstance) {
     "/auth/me",
     { preHandler: [app.authenticate] },
     async (request) => {
-      const { userId, name } = request.user as { userId: number; name: string };
-      return { userId, name };
+      const { userId, name, guest } = request.user;
+      return { userId, name, guest: guest === true };
     }
   );
 

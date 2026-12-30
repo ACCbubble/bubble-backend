@@ -6,6 +6,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { ATTRIBUTE_DEFS } from "../lib/context.js";
 import { writePoll } from "../lib/pollWorkflows.js";
+import { isGuestPhone } from "../lib/guestAccount.js";
 
 const SALT_ROUNDS = 12;
 const DEMO_MEMBER_LIMIT = 30;
@@ -48,7 +49,7 @@ export async function demoRoutes(app: FastifyInstance) {
       password: string;
     };
 
-    if (!name || !phone || !password) {
+    if (!name || !phone || !password || isGuestPhone(phone)) {
       return reply.status(400).send({ error: "name, phone, and password are required" });
     }
 

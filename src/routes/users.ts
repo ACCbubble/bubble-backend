@@ -1,5 +1,6 @@
 import { FastifyInstance } from "fastify";
 import { prisma } from "../lib/prisma.js";
+import { isGuestPhone } from "../lib/guestAccount.js";
 
 export async function userRoutes(app: FastifyInstance) {
   // GET /users/me — returns the currently authenticated user's info
@@ -12,8 +13,10 @@ export async function userRoutes(app: FastifyInstance) {
   );
 
   // GET /users — protected: never returns passwordHash
-  app.get("/users", { preHandler: [app.authenticate] }, async () => {
+  app.get("/users", { preHandler: [app.authenticate] }, async (request, reply) => {
+    if (request.user.guest) return reply.status(403).send({ error: "Guest user directory is disabled" });
     return prisma.user.findMany({
+      where: { NOT: { phone: { startsWith: "guest:" } } },
       select: { id: true, name: true, phone: true, createdAt: true },
     });
   });
@@ -29,7 +32,7 @@ export async function userRoutes(app: FastifyInstance) {
         select: { id: true, name: true, phone: true, createdAt: true },
       });
 
-      if (!user) {
+      if (request.user.guest || !user || isGuestPhone(user.phone)) {
         return reply.status(404).send({ error: "User not found" });
       }
 

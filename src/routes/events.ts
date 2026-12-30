@@ -36,6 +36,7 @@ export async function eventRoutes(app: FastifyInstance) {
     async (request, reply) => {
       const groupId = Number((request.params as { id: string }).id);
       const creatorId = request.user.userId;
+      if (request.user.guest && await prisma.event.count({ where: { creatorId } }) >= 3) return reply.status(429).send({ error: "Temporary demos can create up to three events." });
       const { name, location, eventTime, description, initialMessage } = request.body as {
         name: string;
         location?: string;
