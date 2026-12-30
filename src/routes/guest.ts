@@ -24,7 +24,8 @@ export async function guestRoutes(app: FastifyInstance) {
     if (entry.count >= 12 || (!recent.has(key) && recent.size >= 1000)) return reply.status(429).send({ error: "Too many demo requests. Try again shortly." });
     recent.set(key, { ...entry, count: entry.count + 1 });
     try {
-      const { user, groupId, eventId } = await createGuestChat();
+      const timezone = (request.body as { timezone?: unknown } | null)?.timezone;
+      const { user, groupId, eventId } = await createGuestChat(typeof timezone === "string" && timezone.length <= 100 ? timezone : undefined);
       const token = app.jwt.sign({ userId: user.id, name: user.name, jti: crypto.randomUUID(), guest: true }, { expiresIn: "4h" });
       const secure = process.env.NODE_ENV === "production";
       reply.setCookie("access_token", token, { httpOnly: true, path: "/", secure, sameSite: secure ? "none" : "strict", maxAge: GUEST_TTL_MS / 1000 })
